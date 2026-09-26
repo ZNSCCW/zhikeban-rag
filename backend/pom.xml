@@ -75,6 +75,13 @@
       <groupId>org.flywaydb</groupId>
       <artifactId>flyway-mysql</artifactId>
     </dependency>
+    <!-- ★★ 2026-09-26 补（ENG-011）：Reactor —— `LlmClient#stream` 的返回类型 `Flux` 所需
+         （对齐详设 §4.3.2 ⑤ 的既有契约）。★ 本依赖**不写 `<version>`**：版本由
+         `spring-boot-starter-parent`（3.5.4）的 BOM 托管（判据 `D4b`）。 -->
+    <dependency>
+      <groupId>io.projectreactor</groupId>
+      <artifactId>reactor-core</artifactId>
+    </dependency>
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-test</artifactId>
