@@ -1,11 +1,11 @@
 -- ============================================================================
 -- V7__vector_tables.sql —— Flyway 迁移脚本（**由 schema.sql 派生**的装载脚本，非事实源）
 -- ----------------------------------------------------------------------------
--- ★★ 由 schema.sql 派生（★ schema.sql = 唯一 DDL 事实源）。
+-- ★★ 由 schema.sql 派生（★ schema.sql = 唯一 DDL 事实源；`ENG-010` 后按 vendor 拆分落盘）。
 --   本文件的建表语句**逐字**取自根 schema.sql 的同名表；本文件**不新增、不改写、不删减**任何 DDL。
 --   ⇒ 改表**先改 schema.sql**，再**同批**用生成器同步本文件（`work/ENG/probe-eng009/gen-migrations.mjs`）；
 --     **不得**反向只改本文件，也**不得**新开第二套建表脚本 / Flyway 之外的迁移目录。
--- ★ 本脚本覆盖（向量表域）：TB-27 material_chunk_vector（Oracle 23ai，可选增强）/ TB-28 chunk_embedding（MySQL 兜底）
+-- ★ 本脚本覆盖（向量表域 · MySQL 侧）：TB-28 chunk_embedding（默认路径的兜底向量表）
 -- ★ 建表语句数与表号由生成器对账：schema.sql 的 28 张表在本目录 7 份脚本里**不重不漏**。
 -- ★★ **只建表结构，不建索引、不写向量 SQL、不做检索**（`ENG-009` 边界 (a)）。
 --   ★ TB-27 用 Oracle 语法（VECTOR / CLOB / NUMBER / SYSTIMESTAMP），**MySQL 不能执行该段**；
@@ -14,16 +14,6 @@
 -- ============================================================================
 
 --
--- TB-27
-CREATE TABLE material_chunk_vector (
-  chunk_id   NUMBER         NOT NULL,
-  course_id  NUMBER         NOT NULL,
-  embedding  VECTOR(1024)   NOT NULL,
-  metadata   CLOB,
-  created_at TIMESTAMP(6)   DEFAULT SYSTIMESTAMP NOT NULL,
-  CONSTRAINT pk_material_chunk_vector PRIMARY KEY (chunk_id)
-);
-
 -- 表 4-28 切片向量兜底表（TB-28，MySQL 8.4；默认路径）
 -- TB-28
 CREATE TABLE IF NOT EXISTS `chunk_embedding` (

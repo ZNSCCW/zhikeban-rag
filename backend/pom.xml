@@ -62,6 +62,19 @@
       <version>${mysql-connector.version}</version>
       <scope>runtime</scope>
     </dependency>
+    <!-- ★★ 2026-09-26 补（ENG-010）：Flyway —— 这是让 `db/migration/**` 的 V*.sql
+         **真的被执行**的唯一途径。此前 pom 里没有 flyway ⇒ 那 7 份 V*.sql 是【死代码】：
+         库里那 27 张表其实是 MySQL 容器用根 `schema.sql` 初始化建的，且初始化在
+         TB-27（Oracle 语法 `NUMBER`）处报错中止 ⇒ 永远少 1 张表（28 → 27）。
+         ★ 两条都要：`flyway-core` ＋ `flyway-mysql`（MySQL 方言在 Flyway 10.x 里是独立模块）。 -->
+    <dependency>
+      <groupId>org.flywaydb</groupId>
+      <artifactId>flyway-core</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.flywaydb</groupId>
+      <artifactId>flyway-mysql</artifactId>
+    </dependency>
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-test</artifactId>

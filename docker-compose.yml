@@ -51,11 +51,14 @@ services:
       - "${MYSQL_PORT:-3306}:3306"
     volumes:
       - db_data:/var/lib/mysql
-      # ★ 根 schema.sql 挂进 MySQL 官方镜像的初始化目录：**容器首次**建库时自动执行。
-      #   ★ 想让改动生效：docker compose down -v && docker compose up -d mysql
-      #   ★ 注意 schema.sql 里含 Oracle 侧的 TB-27 段（MySQL 不能执行该段）——
-      #     只在 MySQL 上跑时要按 schema.sql 顶部说明把它跳过（见该文件 §1 节头）。
-      - ./schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      # ★★ 2026-09-26（ENG-010）**移除**了 `./schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro`：
+      #   实测该挂载是【问题源】—— schema.sql 含 Oracle 侧 TB-27（`NUMBER`/`VECTOR`）语法，
+      #   MySQL 初始化到那里 **ERROR 1064 中止**（日志 line 547）⇒ ① 库里只落 27/28 张；
+      #   ② 更要命的是**首次启动时初始化未结束 ⇒ 健康检查失败 ⇒ backend 因 depends_on 起不来**。
+      #   ⇒ 现在 **DDL 的执行唯一路径 = 后端 Flyway**（`db/migration/{vendor}/`，见 backend 的
+      #     `application.yml` 的 `spring.flyway.locations`）；根 `schema.sql` 退回
+      #     "**人读 / 与概设 §4.4 对照的权威文本**"（两者表名集合仍须相等 —— `§ENG-009` D4/D5/D11）。
+      #   ★ 建库仍由 MySQL 镜像用 `MYSQL_DATABASE` 完成（不需要脚本）。
     healthcheck:
       test: ["CMD-SHELL", "mysqladmin ping -h127.0.0.1 -u$$MYSQL_USER -p$$MYSQL_PASSWORD --silent"]
       interval: 10s
