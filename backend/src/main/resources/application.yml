@@ -1,0 +1,39 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: zhikeban-backend
+
+  # ★ 默认路径 = 本机 / docker compose 默认栈内的 MySQL 8.4（ENG-007 任务③）
+  #   compose 侧把 MYSQL_DATABASE 设为 zhikeban，MySQL 容器首次启动时自动建库。
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: jdbc:mysql://${DB_HOST:mysql}:${DB_PORT:3306}/${DB_NAME:zhikeban}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
+    username: ${DB_USER:zhikeban}
+    password: ${DB_PASSWORD:zhikeban}
+
+  # ★ DDL 不在本文件里初始化：根 schema.sql 由 docker-compose 的 mysql 服务
+  #   挂到 /docker-entrypoint-initdb.d/ 执行（见根 docker-compose.yml 顶部注释）。
+  #   这样后端可以在**没有 MySQL** 的情况下被单独编译/起容器（骨架单要求"能起"）。
+
+mybatis-plus:
+  # ★ 向量表不在此处：TB-27/TB-28 由 VectorStore 策略接口决定数据源（概设 §5.3）
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    db-config:
+      id-type: auto
+      logic-delete-field: deleted
+      logic-delete-value: 1
+      logic-not-delete-value: 0
+
+# ★ 向量存储策略开关（概设 §5.3）：mysql = TB-28 兜底（默认，不依赖外部 Oracle）；oracle = TB-27 增强
+zhikeban:
+  vector-store: ${VECTOR_STORE:mysql}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

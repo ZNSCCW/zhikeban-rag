@@ -1,0 +1,57 @@
+# ── 工程部 ENG-001 建立 ──────────────────────────────────────────────
+# 本文件维护者：工程部（ENG）。改动请走派单表。
+# 依据：shared/ORDERS.md §一之二「.gitignore 至少包含」。
+#
+# ★ 明确不要忽略的（ORDERS §一之二 注）：
+#   docs/_archive/                 历史留档，应当入库
+#   .tools/text/                   学校模板解析文本，体积小，值得入库
+#   毕业设计（论文）1-5模板/         学校原始模板，保持原样（目录在只读清单，不入库也不改）
+#   .tools/*.mjs  .tools/*.ps1    图表可复现的关键脚本，必须入库
+#   .tools/package.json  package-lock.json   依赖声明，必须入库
+#   work/README.md                 work/ 的说明，保留
+
+# ── 依赖与包缓存（不删，只忽略）────────────────────────────────────
+.tools/node_modules/
+.tools/.npm-cache/
+
+# ── 浏览器自动化临时 profile ───────────────────────────────────────
+.tools/.edge-profile/
+
+# ── 部门临时区：只忽略各子目录，保留 work/README.md ────────────────
+work/*/
+
+# ── Word / Office 临时与产物 ───────────────────────────────────────
+*.docx
+~$*
+
+# ── 操作系统垃圾 ───────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ── 编辑器 / IDE ───────────────────────────────────────────────────
+.vscode/
+.idea/
+*.swp
+
+# ── Node 通用 ──────────────────────────────────────────────────────
+node_modules/
+npm-debug.log*
+
+# ── 前端构建产物（ENG-007 建 frontend/ 时补）────────────────────────
+frontend/dist/
+frontend/.vite/
+frontend/*.local
+.vite/
+
+# ── 后端构建产物（ENG-007 建 backend/ 时补）─────────────────────────
+# ★ 只忽略 target/，不忽略 pom.xml 与 src/（骨架必须入库）
+backend/target/
+target/
+*.class
+
+# ── 冒烟结果以外的本地环境文件（ENG-007）───────────────────────────
+# ★ 明确**不**忽略 .smoke/eng007-smoke.json —— 它是冒烟断言的机器可读交付物
+#   （§ENG-007 的 C9~C13/C15 判据落在它上面），必须入库。
+.smoke/*.tmp.json
+.smoke/*.log
