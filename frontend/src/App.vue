@@ -1,32 +1,60 @@
 <script setup>
-import { ref, onMounted } from 'vue'
+import { onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { useAppStore } from './stores/app'
-import HealthChart from './components/HealthChart.vue'
+import { useCourseStore } from './stores/course'
 
 /**
- * 应用根组件骨架（ENG-007 任务①，可空实现）。
- * ★ 只做两件事：① 打后端探活端点（证明前后端骨架能对接）；② 挂一个 ECharts 空图。
+ * 应用根组件（`ENG-007` 骨架打底，`ENG-009` 补上导航 / 登录态）。
+ *
+ * ★ 三件事：① 顶栏（产品名 + 登录态 + 登出）；② 导航到 MVP 一 的三个业务面；
+ *   ③ 启动时恢复登录态（`fetchMe`）。
+ * ★ 骨架期的 `probeBackend` **保留仍在用**（顶栏那个"后端探活"标签就是它）；
+ *   ECharts 就位检查搬到首页 `HomeView`，没有删。
  */
-const store = useAppStore()
+const app = useAppStore()
+const courseStore = useCourseStore()
+const router = useRouter()
 const backend = ref('未探测')
 
 onMounted(async () => {
-  backend.value = await store.probeBackend()
+  backend.value = await app.probeBackend()
+  await app.fetchMe()
 })
+
+async function doLogout() {
+  await app.logout()
+  courseStore.$reset()
+  router.push('/login')
+}
 </script>
 
 <template>
   <el-container style="min-height: 100vh">
     <el-header style="display: flex; align-items: center; gap: 12px">
       <strong>智课伴毕设</strong>
-      <el-tag type="info" size="small">仓骨架（ENG-007）</el-tag>
+      <el-tag type="info" size="small">MVP 一（ENG-009）</el-tag>
       <el-tag size="small">后端探活：{{ backend }}</el-tag>
+
+      <el-menu
+        mode="horizontal"
+        :ellipsis="false"
+        style="flex: 1; border-bottom: none"
+        router
+        :default-active="$route.path"
+      >
+        <el-menu-item index="/">骨架自查</el-menu-item>
+        <el-menu-item index="/courses">课程 / 资料</el-menu-item>
+        <el-menu-item index="/questions">问答社区</el-menu-item>
+      </el-menu>
+
+      <el-tag v-if="app.loggedIn" type="success" size="small">{{ app.displayName }}</el-tag>
+      <el-button v-if="app.loggedIn" size="small" @click="doLogout">登出</el-button>
+      <el-button v-else size="small" type="primary" @click="$router.push('/login')">登录</el-button>
     </el-header>
+
     <el-main>
-      <el-card>
-        <template #header>ECharts 就位检查</template>
-        <HealthChart />
-      </el-card>
+      <router-view />
     </el-main>
   </el-container>
 </template>

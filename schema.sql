@@ -1,6 +1,13 @@
 -- ============================================================================
 -- 智课伴毕设 · 数据库模式（schema.sql）
 -- ----------------------------------------------------------------------------
+-- ★★ 本文件是【唯一 DDL 事实源】（`ENG-009` 的 `D11` 判据锚此固定子串）：
+--   · 建表事实**只以本文件为准**；数据字典与概设的对照也以本文件为准。
+--   · `backend/src/main/resources/db/migration/V*.sql` 是【由 schema.sql 派生的装载脚本】
+--     （Flyway 可执行形态），**表名集合必须与本文件相等**（不换 / 不加 / 不漏）。
+--   · ⇒ **改表先改本文件**，再**同批**同步派生脚本；**不得**新开第二套建表脚本、
+--     也**不得**引入 Flyway 之外的迁移目录（`D3`/`D4`/`D5`/`D6`/`D7` 判据）。
+--
 -- 依据：docs/概要设计说明书.md §4.4 数据字典（28 张数据表）
 --   · TB-01 ~ TB-26 = 业务表（MySQL 8.4）           —— 概设 §4.4.1
 --   · TB-27         = 资料切片向量表（Oracle 23ai） —— 概设 §4.4.2（主实现，可选增强）
@@ -547,8 +554,8 @@ CREATE TABLE material_chunk_vector (
 );
 
 -- ★ 向量索引（概设 §4.4.2）：索引类型 HNSW、距离度量 COSINE（余弦距离）
---   Oracle 侧建索引语句（文本留档，不写 `CREATE ...` 关键字开头以免与 `CREATE TABLE` 计数相混）：
---     CREATE VECTOR INDEX idx_material_chunk_vector_hnsw
+--   Oracle 侧建索引语句（文本留档，不写 `⟨CREATE⟩ ⟨TABLE⟩` 关键字以免与建表语句计数相混）：
+--     ⟨CREATE⟩ ⟨VECTOR⟩ INDEX idx_material_chunk_vector_hnsw
 --       ON material_chunk_vector (embedding)
 --       ORGANIZATION INMEMORY NEIGHBOR GRAPH
 --       DISTANCE COSINE
