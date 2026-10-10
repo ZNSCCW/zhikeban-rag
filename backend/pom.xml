@@ -100,6 +100,35 @@
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-maven-plugin</artifactId>
       </plugin>
+      <!-- ★★ 2026-10-10 补（ENG-013）：单元测试覆盖率 —— jacoco-maven-plugin。
+           两个 goal 都要（判据 J2）：
+             · prepare-agent：给 surefire 挂 JaCoCo agent（否则只有 .exec 没有报告）
+             · report       ：把 .exec 转成 target/site/jacoco/{jacoco.csv,jacoco.xml,index.html}
+           ★ report 显式绑到 `test` 相位：本单的复跑命令就是 `mvn test`
+             （默认绑 `verify` ⇒ 只跑 `mvn test` 不产报告，数字就没有可核来源）。
+           ★★ 刻意**不声明** <minimum> 门槛：任务书要求的是"结果 >60%"，
+             强行设门槛会让"未达标 ⇒ 构建失败"变成构建问题（§ENG-013 P-4 采甲）。
+             实测覆盖率一律从 jacoco.csv 读，写进 docs/测试报告.md 的实测值必须与它逐条对账。 -->
+      <plugin>
+        <groupId>org.jacoco</groupId>
+        <artifactId>jacoco-maven-plugin</artifactId>
+        <version>0.8.12</version>
+        <executions>
+          <execution>
+            <id>prepare-agent</id>
+            <goals>
+              <goal>prepare-agent</goal>
+            </goals>
+          </execution>
+          <execution>
+            <id>report</id>
+            <phase>test</phase>
+            <goals>
+              <goal>report</goal>
+            </goals>
+          </execution>
+        </executions>
+      </plugin>
     </plugins>
   </build>
 </project>
