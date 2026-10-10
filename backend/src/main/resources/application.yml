@@ -5,6 +5,13 @@ spring:
   application:
     name: zhikeban-backend
 
+  # ★★ 2026-10-10 补（ENG-012 任务②）：默认激活 `vector-mysql` —— 默认路径 = 一键启动的 MySQL 全栈，
+  #   不依赖外部 Oracle。切 Oracle 主实现时同时给 `VECTOR_STORE=oracle` 与
+  #   `--spring.profiles.active=vector-oracle`（或 `VECTOR_PROFILE=vector-oracle`）。
+  #   两个实现的 Bean 名见 VectorStoreRouter.ORACLE_BEAN / MYSQL_BEAN。
+  profiles:
+    active: ${VECTOR_PROFILE:vector-mysql}
+
   # ★ 默认路径 = 本机 / docker compose 默认栈内的 MySQL 8.4（ENG-007 任务③）
   #   compose 侧把 MYSQL_DATABASE 设为 zhikeban，MySQL 容器首次启动时自动建库。
   datasource:
@@ -48,6 +55,34 @@ mybatis-plus:
 # ★ 向量存储策略开关（概设 §5.3）：mysql = TB-28 兜底（默认，不依赖外部 Oracle）；oracle = TB-27 增强
 zhikeban:
   vector-store: ${VECTOR_STORE:mysql}
+
+  # ★★ 2026-10-10 补（ENG-012 任务④）：嵌入模型 —— bge-m3 = **1024 维**。
+  #   该值必须与 TB-27 的 `VECTOR(1024)`、TB-28 的 `BLOB(4096)` 与 `dim DEFAULT 1024` **三格同值**
+  #   （详设 §4.3.8：换模型时三处必须在同一个发布里一起改，否则检索侧会拒绝）。
+  embedding:
+    model: ${EMBEDDING_MODEL:bge-m3}
+    dim: 1024
+
+  # ★★ 2026-10-10 补（ENG-012 任务①④）：RAG 链路参数（系统提示 / 温度 / 生成长度上限）
+  rag:
+    system-prompt: "你是课程资料助教。只依据下面编号的片段回答，引用必须写成 [编号] 的形式；片段里没有依据时如实说“资料中未找到依据”。"
+    temperature: 0.2
+    max-tokens: 512
+
+  # ★★ 2026-10-10 补（ENG-012 任务③）：生成侧降级链的供方配置
+  #   ① 本地优先 = Ollama（models 按序尝试：先 7b、拉不动退 3b）
+  #   ② API 备选 = OpenAI 兼容端点（api-key 为空 ⇒ healthy() 直接为假，链走到第三级）
+  #   ③ 全文检索兜底（不需要配置）
+  llm:
+    ollama:
+      base-url: ${OLLAMA_BASE_URL:http://127.0.0.1:11434}
+      models: "qwen2.5:7b,qwen2.5:3b"
+      timeout-ms: 120000
+    openai:
+      base-url: ${OPENAI_BASE_URL:https://api.openai.com}
+      api-key: ${OPENAI_API_KEY:}
+      model: ${OPENAI_MODEL:gpt-4o-mini}
+      timeout-ms: 60000
 
 management:
   endpoints:
