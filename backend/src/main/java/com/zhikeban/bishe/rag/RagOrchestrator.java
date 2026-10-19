@@ -12,6 +12,7 @@ import reactor.core.publisher.Flux;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * **RAG 主链路编排**（`ENG-012` 任务①；详设 §4.3.2）—— 按六阶段串起各组件：
@@ -109,13 +110,27 @@ public class RagOrchestrator {
     /**
      * ⑤ 流式生成：本地优先 → API 备选 → **全文检索兜底**。
      * ★ 供方不可用**不抛给上层**：这里接住 `DegradeException`，改走第三级并把降级如实带进回答。
+     *
+     * <p>★★ `ISSUE-32`（`§ENG-014` `D` 组）：**两条降级分支都必须置 `degraded = true`**。
+     * 早先 `onErrorResume` 分支只"用了全文兜底"却返回 `degraded=false`，与类注释
+     * "把降级如实带进回答"不一致 —— 那会让前端/日志误以为答案来自模型。
+     * 现在用 {@link java.util.concurrent.atomic.AtomicReference} 在恢复回调里记下
+     * `DegradeException`，流结束后据此判定是否降级并带上原因（**不得静默**，`D4`）。
      */
     private Generation generate(PromptPayload payload) {
+        AtomicReference<DegradeException> resumed = new AtomicReference<>();
         try {
             Flux<String> flux = llmChain.stream(payload)
-                    .onErrorResume(DegradeException.class, err -> llmChain.fullTextFallback(payload));
+                    .onErrorResume(DegradeException.class, err -> {
+                        resumed.set(err);
+                        log.warn("生成阶段降级（{}），改用全文检索兜底", err.getMessage());
+                        return llmChain.fullTextFallback(payload);
+                    });
             List<String> pieces = flux.collectList().block(Duration.ofSeconds(GENERATE_TIMEOUT_SECONDS));
-            return new Generation(pieces == null ? List.of() : pieces, false, null);
+            DegradeException degradedBy = resumed.get();
+            return new Generation(pieces == null ? List.of() : pieces,
+                    degradedBy != null,
+                    degradedBy == null ? null : degradedBy.getMessage());
         } catch (DegradeException e) {
             log.warn("生成阶段降级（{}），改用全文检索兜底", e.getMessage());
             List<String> pieces = llmChain.fullTextFallback(payload).collectList().block(Duration.ofSeconds(30));

@@ -62,9 +62,15 @@ class RagOrchestratorTest {
         return new RagAnswer(1L, "答案正文", cs, degraded, reason, false);
     }
 
+    /**
+     * 让 {@code CitationResolver} 把**生成阶段真实的** `degraded`/`reason` 透传进 `RagAnswer`。
+     *
+     * <p>★ 这样 `result.degraded()` 断的就是 `generate()` 的输出，而不是桩里写死的值
+     * （`§ENG-014` `D2` 要求"正常路径 ⇒ false/null"必须验到真行为）。
+     */
     private void stubResolve() {
         when(citationResolver.resolve(anyList(), anyList(), nullable(Long.class), anyBoolean(), nullable(String.class)))
-                .thenReturn(answer(false, null, 1));
+                .thenAnswer(invocation -> answer(invocation.getArgument(3), invocation.getArgument(4), 1));
     }
 
     @Test
@@ -76,6 +82,9 @@ class RagOrchestratorTest {
 
         assertThat(result.content()).isEqualTo("答案正文");
         assertThat(result.citations()).hasSize(1);
+        // D2：正常路径 ⇒ degraded=false 且 degradeReason=null（值由 generate() 透传，非桩里写死）
+        assertThat(result.degraded()).isFalse();
+        assertThat(result.degradeReason()).isNull();
 
         List<RagTrace> traces = orchestrator.traces();
         assertThat(traces).extracting(RagTrace::stage)
@@ -128,20 +137,20 @@ class RagOrchestratorTest {
         when(llmChain.fullTextFallback(any())).thenReturn(Flux.just("兜底正文 [1]"));
         stubResolve();
 
-        orchestrator.run(new RagRequest(2L, null, 7L, "问题？", true));
+        RagAnswer result = orchestrator.run(new RagRequest(2L, null, 7L, "问题？", true));
 
         ArgumentCaptor<Boolean> degraded = ArgumentCaptor.forClass(Boolean.class);
+        ArgumentCaptor<String> reason = ArgumentCaptor.forClass(String.class);
         verify(citationResolver).resolve(anyList(), anyList(), nullable(Long.class), degraded.capture(),
-                nullable(String.class));
+                reason.capture());
         verify(llmChain).fullTextFallback(any());
 
-        // ★★ 现状锁定（**未顺手改 `backend/src/main/**`**，已按派单纪律上报 GM 裁决）：
-        //    本路径 generate() 走 onErrorResume ⇒ 返回 Generation(pieces, false, null)，
-        //    即"全文兜底确实被用了，但 degraded 仍为 false、原因为 null"，
-        //    与 `RagOrchestrator` 类注释"把降级如实带进回答"不一致。
-        //    ★ 本断言如实锁定**当前行为**；若 GM 裁定勘误，此处随之改（不预判结论）。
-        assertThat(degraded.getValue()).isFalse();
+        // ★★ ISSUE-32（`§ENG-014` `D1`／`D4`）：`onErrorResume` 分支**确实走了全文兜底**，
+        //    因此 `degraded` 必须为 true、原因必须如实带出（早先这里锁的是 `false`，已由 GM 裁定改实现）。
+        assertThat(degraded.getValue()).isTrue();
+        assertThat(reason.getValue()).isEqualTo("本地模型生成中断");
         assertThat(orchestrator.traces().get(4).ok()).isTrue();
+        assertThat(orchestrator.traces().get(4).detail()).isEqualTo("降级为全文检索兜底：本地模型生成中断");
     }
 
     @Test
