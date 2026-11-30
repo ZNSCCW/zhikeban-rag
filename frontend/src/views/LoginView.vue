@@ -1,16 +1,18 @@
 <script setup>
 import { reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { useRoute, useRouter } from 'vue-router'
 import { useAppStore } from '../stores/app'
 import { errText } from '../api'
 
 /**
- * 登录 / 注册页（`ENG-009` 任务① 的前端落点）。
- * ★ 只调 `/api/auth/register` 与 `/api/auth/login`，无任何 AI 调用。
+ * 登录 / 注册页。
+ * ★ 只调 `/api/auth/register` 与 `/api/auth/login`。
+ * ★ 登录成功后的落点：优先回 `?redirect=`（路由守卫记住的原目标，例如 `/ask`），
+ *   否则去智能问答页 —— 那是本系统的主入口。
  */
 const app = useAppStore()
 const router = useRouter()
+const route = useRoute()
 const mode = ref('login')
 const busy = ref(false)
 const form = reactive({
@@ -20,13 +22,19 @@ const form = reactive({
   email: ''
 })
 
+/** 登录后的目标路径。 */
+function landingPath() {
+  const redirect = route.query.redirect
+  return typeof redirect === 'string' && redirect.startsWith('/') ? redirect : '/ask'
+}
+
 async function submit() {
   busy.value = true
   try {
     if (mode.value === 'login') {
       await app.login({ username: form.username, password: form.password })
       ElMessage.success(`欢迎，${app.displayName}`)
-      router.push('/courses')
+      router.push(landingPath())
     } else {
       await app.register({
         username: form.username,

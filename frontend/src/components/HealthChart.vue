@@ -1,6 +1,6 @@
 <script setup>
 import { ref, onMounted, onBeforeUnmount } from 'vue'
-import * as echarts from 'echarts'
+import echarts from '../utils/echarts'
 
 /**
  * ECharts 就位检查组件（ENG-007 任务①）。

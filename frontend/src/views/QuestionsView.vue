@@ -1,6 +1,5 @@
 <script setup>
 import { onMounted, reactive, ref } from 'vue'
-import { ElMessage } from 'element-plus'
 import { useAppStore } from '../stores/app'
 import { useCourseStore } from '../stores/course'
 import { errText } from '../api'

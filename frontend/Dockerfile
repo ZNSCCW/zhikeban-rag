@@ -4,10 +4,10 @@
 #   ★ 依赖联网拉 npm 依赖（首次构建需要网络）。
 FROM node:22-alpine AS builder
 WORKDIR /build
-COPY package.json ./
-# 骨架单没有 lockfile（`package-lock.json` 由 `npm install` 生成、不入库），
-# 故用 `npm install`；有 lockfile 后应改回 `npm ci` 以保证可复现。
-RUN npm install --no-audit --no-fund
+# ★ 2026-11-30：package-lock.json 已入库 ⇒ 用 `npm ci` 保证可复现构建
+#   （此前注释写"没有 lockfile"是历史状态，早已过时）
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
 COPY . .
 RUN npm run build
 
