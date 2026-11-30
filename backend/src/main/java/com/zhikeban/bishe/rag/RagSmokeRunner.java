@@ -165,8 +165,9 @@ public class RagSmokeRunner implements ApplicationRunner {
 
         /* ── 3. 真跑六阶段（编排层自己留 trace）────────────────────────────── */
         String question = "余弦相似度是怎么定义的？";
-        RagAnswer answer = orchestrator.run(new RagRequest(courseId, null, userId, question, true));
-        for (RagTrace trace : orchestrator.traces()) {
+        RagResult result = orchestrator.run(new RagRequest(courseId, null, userId, question, true));
+        RagAnswer answer = result.answer();
+        for (RagTrace trace : result.traces()) {
             add(trace.label(), trace.stage(), trace.ok(), trace.detail(), trace.ms());
         }
         out.put("answer", Map.of(
