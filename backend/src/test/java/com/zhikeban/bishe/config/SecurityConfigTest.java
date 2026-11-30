@@ -9,8 +9,10 @@ import org.springframework.web.cors.CorsConfigurationSource;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * `SecurityConfig` 单测（`ENG-013`）—— 口令编码器（BCrypt，概设 §4.4）与开发期 CORS 配置。
- * ★ `securityFilterChain(HttpSecurity)` 需要真容器链路，属集成面，单测不假装覆盖它。
+ * `SecurityConfig` 单测——口令编码器（BCrypt）与 **CORS 白名单**。
+ *
+ * <p>★ 回归点：旧配置是 {@code allowedOriginPatterns("*")} + {@code allowCredentials(true)}，
+ * 等于任意站点都能带凭证跨域。现在必须"只放行白名单 + 不允许凭证"。
  */
 class SecurityConfigTest {
 
@@ -27,15 +29,27 @@ class SecurityConfigTest {
     }
 
     @Test
-    void corsAllowsTheFrontendDevServerAndTheUsedHttpMethods() {
-        CorsConfigurationSource source = config.corsConfigurationSource();
+    void corsOnlyAllowsTheConfiguredOriginsAndNeverSendsCredentials() {
+        CorsConfigurationSource source =
+                config.corsConfigurationSource("http://localhost:5173, https://demo.example.com");
 
         CorsConfiguration cfg = source.getCorsConfiguration(new MockHttpServletRequest("GET", "/api/courses"));
 
         assertThat(cfg).isNotNull();
-        assertThat(cfg.getAllowedOriginPatterns()).containsExactly("*");
+        assertThat(cfg.getAllowedOrigins()).containsExactly("http://localhost:5173", "https://demo.example.com");
+        assertThat(cfg.getAllowedOriginPatterns()).isNull();
         assertThat(cfg.getAllowedMethods()).contains("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS");
-        assertThat(cfg.getAllowedHeaders()).containsExactly("*");
-        assertThat(cfg.getAllowCredentials()).isTrue();
+        assertThat(cfg.getAllowedHeaders()).contains("Authorization", "Content-Type");
+        assertThat(cfg.getAllowCredentials()).isFalse();
+    }
+
+    @Test
+    void blankOriginPropertyFallsBackToTheLocalDevServer() {
+        CorsConfiguration cfg = config.corsConfigurationSource("  ")
+                .getCorsConfiguration(new MockHttpServletRequest("GET", "/api/health"));
+
+        assertThat(cfg).isNotNull();
+        assertThat(cfg.getAllowedOrigins()).containsExactly("http://localhost:5173", "http://127.0.0.1:5173");
+        assertThat(cfg.getAllowCredentials()).isFalse();
     }
 }

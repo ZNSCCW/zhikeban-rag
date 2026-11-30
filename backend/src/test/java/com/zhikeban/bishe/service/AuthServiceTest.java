@@ -35,7 +35,7 @@ class AuthServiceTest {
     void setUp() {
         userMapper = mock(UserMapper.class);
         encoder = mock(PasswordEncoder.class);
-        tokenService = new TokenService();
+        tokenService = new TokenService(720);
         service = new AuthService(userMapper, encoder, tokenService);
     }
 

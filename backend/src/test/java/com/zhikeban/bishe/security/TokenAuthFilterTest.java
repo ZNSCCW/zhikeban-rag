@@ -17,7 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class TokenAuthFilterTest {
 
-    private final TokenService tokenService = new TokenService();
+    private final TokenService tokenService = new TokenService(720);
     private final TokenAuthFilter filter = new TokenAuthFilter(tokenService);
 
     @AfterEach

@@ -35,6 +35,9 @@ public class MysqlVectorStoreImpl implements VectorStore {
 
     private static final Logger log = LoggerFactory.getLogger(MysqlVectorStoreImpl.class);
 
+    /** 单次检索最多扫描的行数（兜底实现没有向量索引，必须有上界）。 */
+    private static final int MAX_SCAN_ROWS = 50_000;
+
     private final DataSource dataSource;
     private final EmbeddingClient embeddingClient;
 
@@ -112,11 +115,17 @@ public class MysqlVectorStoreImpl implements VectorStore {
         StringBuilder sql = new StringBuilder(
                 "SELECT c.chunk_id, c.course_id, c.embedding, c.dim, c.metadata, "
                         + "m.content AS content, m.material_id AS material_id "
-                        + "FROM chunk_embedding c LEFT JOIN material_chunk m ON m.id = c.chunk_id WHERE 1 = 1");
+                        + "FROM chunk_embedding c "
+                        // ★ 内连接 + deleted=0：切片或资料被逻辑删除后，旧向量不得再被召回
+                        + "JOIN material_chunk m ON m.id = c.chunk_id AND m.deleted = 0 "
+                        + "JOIN material mat ON mat.id = m.material_id AND mat.deleted = 0 "
+                        + "WHERE 1 = 1");
         List<Long> courses = query.courseIds();
         if (courses != null && !courses.isEmpty()) {
             sql.append(" AND c.course_id IN (").append(String.join(",", courses.stream().map(x -> "?").toList())).append(")");
         }
+        // ★ 兜底实现是"全量扫描 + 应用层余弦"，这里给一个硬上界，避免课程规模变大时把 JVM 撑爆
+        sql.append(" LIMIT ").append(MAX_SCAN_ROWS);
 
         List<SearchHit> hits = new ArrayList<>();
         try (Connection conn = dataSource.getConnection();

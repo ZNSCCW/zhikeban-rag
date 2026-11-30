@@ -58,10 +58,16 @@ class ApiWebLayerMockMvcTest {
 
     @Test
     void healthEndpointAnswersTheSmokeScriptContract() throws Exception {
-        String body = mvc(new HealthController())
+        javax.sql.DataSource ds = mock(javax.sql.DataSource.class);
+        java.sql.Connection conn = mock(java.sql.Connection.class);
+        when(ds.getConnection()).thenReturn(conn);
+        when(conn.isValid(1)).thenReturn(true);
+
+        String body = mvc(new HealthController(ds))
                 .perform(get("/api/health"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("UP"))
+                .andExpect(jsonPath("$.db").value("UP"))
                 .andExpect(jsonPath("$.service").value("zhikeban-backend"))
                 .andExpect(jsonPath("$.authenticated").value(false))
                 .andReturn().getResponse().getContentAsString();

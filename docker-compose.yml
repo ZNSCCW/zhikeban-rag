@@ -3,10 +3,12 @@
 # ----------------------------------------------------------------------------
 # 依据：docs/概要设计说明书.md §5.3 部署视图（默认模式 = MySQL 8.4 全栈，不依赖外部 Oracle）
 #
-# ★★ 默认路径（不激活任何 profile）＝ {mysql, redis, backend, frontend}
-#      · MySQL 8.4 业务库（TB-01 ~ TB-26 与兜底向量表 TB-28）
-#      · Redis 缓存、后端 Spring Boot 骨架、前端 Vue3 静态站
+# ★★ 默认路径（不激活任何 profile）＝ {mysql, backend, frontend}
+#      · MySQL 8.4 业务库（TB-01 ~ TB-28，Flyway 建表）
+#      · 后端 Spring Boot、前端 Vue3（Nginx 托管静态产物 + /api 反代）
 #      ⇒ **一条命令起全栈、不碰 Oracle**：docker compose up -d --build
+#   ★★ 2026-11-30：移除 Redis —— 它此前只出现在编排里，代码零引用（令牌是进程内表，
+#      没有缓存/会话存储用它），留着只会让人误以为系统依赖它。需要时按需再加。
 #   ★ 可选叠加（不激活就不建）：minio / nginx —— 见下方同名服务（`profiles: ["storage"]`
 #     ／`profiles: ["proxy"]`）。它们不属默认路径，是为了让默认路径**零外部前置**。
 #
@@ -67,22 +69,10 @@ services:
       start_period: 30s
     networks: [zhikeban]
 
-  # ── 缓存：Redis 7 ─────────────────────────────────────────────────────────
-  redis:
-    image: redis:7-alpine
-    container_name: zhikeban-redis
-    restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes"]
-    ports:
-      - "${REDIS_PORT:-6379}:6379"
-    volumes:
-      - redis_data:/data
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
-      timeout: 5s
-      retries: 12
-    networks: [zhikeban]
+  # ── 缓存：Redis（已移除）────────────────────────────────────────────────
+  #    ★ 2026-11-30：本服务在代码里**没有任何引用**（令牌是进程内表、没有缓存层），
+  #      继续留在默认路径只会多一个"看起来必要"的依赖。等真正有了会话/缓存需求再加回来，
+  #      并同步 backend 的 depends_on 与 README。
 
   # ── 后端：Spring Boot 3.5.x 骨架（ENG-007 任务①的"能编译、能起"落点）───────
   backend:
@@ -95,8 +85,6 @@ services:
     depends_on:
       mysql:
         condition: service_healthy
-      redis:
-        condition: service_healthy
     environment:
       DB_HOST: mysql
       DB_PORT: "3306"
@@ -105,6 +93,13 @@ services:
       DB_PASSWORD: ${MYSQL_PASSWORD:-zhikeban}
       # ★ 默认走 MySQL 兜底向量表（TB-28）；切 oracle 需同时激活 --profile oracle
       VECTOR_STORE: ${VECTOR_STORE:-mysql}
+      # ★ 令牌有效期（分钟）与 CORS 白名单：默认只放行宿主机的 5173（前端容器映射到该端口）
+      TOKEN_TTL_MINUTES: ${TOKEN_TTL_MINUTES:-720}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+      # ★ 生产不要开：哈希兜底不是语义模型，只用于离线演示
+      EMBEDDING_ALLOW_FALLBACK: ${EMBEDDING_ALLOW_FALLBACK:-false}
+      # ★ 容器内连宿主机 Ollama（默认 127.0.0.1 在容器里指向容器自己）
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
       TZ: Asia/Shanghai
     ports:
       - "${BACKEND_PORT:-8080}:8080"
@@ -127,8 +122,8 @@ services:
     depends_on:
       backend:
         condition: service_started
-    environment:
-      VITE_API_TARGET: http://backend:8080
+    # ★ 前端是构建期产物：/api 由镜像内 Nginx 反代到 backend:8080（见 frontend/Dockerfile），
+    #   不需要运行时注入 API 地址。
     ports:
       - "${FRONTEND_PORT:-5173}:80"
     networks: [zhikeban]
@@ -171,7 +166,7 @@ services:
 
   # ── ★★ 可选增强：Oracle Database 23ai Free（TB-27 的原生 VECTOR 索引）──────
   #    ★ 只在 `--profile oracle` 时创建 ⇒ **默认集合里没有它**
-  #      （默认路径的 mysql/redis/backend/frontend/minio/nginx 都不依赖它）。
+  #      （默认路径的 mysql/backend/frontend 都不依赖它）。
   #    ★ 想让后端真正走它：--profile oracle + 环境变量 VECTOR_STORE=oracle，
   #      并把 TB-27 的 DDL（schema.sql §1 的 Oracle 段）在 Oracle 侧执行一次。
   #    ★ 官方镜像较大且首次启动慢（分钟级），这是它**不进默认路径**的现实理由之一。
@@ -198,7 +193,6 @@ services:
 
 volumes:
   db_data:
-  redis_data:
   minio_data:
   oracle_data:
 

@@ -44,15 +44,20 @@ public class OllamaEmbeddingClient implements EmbeddingClient {
     private final String model;
     private final int timeoutMs;
 
+    /** Ollama 不可用时是否允许退化为哈希兜底（默认**不允许**：静默降级会让检索质量悄悄崩掉）。 */
+    private final boolean allowFallback;
+
     private volatile String lastFallbackReason;
 
     public OllamaEmbeddingClient(
             @Value("${zhikeban.llm.ollama.base-url:http://127.0.0.1:11434}") String baseUrl,
             @Value("${zhikeban.embedding.model:bge-m3}") String model,
-            @Value("${zhikeban.llm.ollama.timeout-ms:20000}") int timeoutMs) {
+            @Value("${zhikeban.llm.ollama.timeout-ms:20000}") int timeoutMs,
+            @Value("${zhikeban.embedding.allow-fallback:false}") boolean allowFallback) {
         this.baseUrl = baseUrl;
         this.model = model;
         this.timeoutMs = timeoutMs;
+        this.allowFallback = allowFallback;
     }
 
     @Override
@@ -81,6 +86,11 @@ public class OllamaEmbeddingClient implements EmbeddingClient {
             return v;
         } catch (Exception e) {
             lastFallbackReason = e.getClass().getSimpleName() + ": " + e.getMessage();
+            if (!allowFallback) {
+                // ★ 默认"响亮的失败"：哈希向量不承载语义，悄悄用它会让检索质量崩坏却没有任何信号
+                throw new IllegalStateException("Ollama 嵌入不可用（" + lastFallbackReason
+                        + "）。离线演示可设 EMBEDDING_ALLOW_FALLBACK=true 启用哈希兜底（非语义模型，检索质量会下降）", e);
+            }
             log.warn("Ollama 嵌入不可用（{}），退化为本地确定性兜底嵌入（非语义模型，仅供链路可跑通）", lastFallbackReason);
             return fallbackEmbed(t);
         }

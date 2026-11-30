@@ -13,11 +13,13 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * `OllamaEmbeddingClient` 单测（`ENG-013`）—— 真调 `/api/embeddings`（本测试用 JDK 自带
- * `HttpServer` 起一个**本地桩**，不打外网）；Ollama 不可用时**不抛异常**，退化为
- * **确定性**的 1024 维本地兜底嵌入（`provider()` 变成 `ollama-degraded`，如实暴露）。
+ * `OllamaEmbeddingClient` 单测——真调 `/api/embeddings`（本测试用 JDK 自带 `HttpServer` 起本地桩）。
+ *
+ * <p>★★ 行为口径：默认 {@code allow-fallback = false} ⇒ Ollama 不可用时**抛异常**
+ * （响亮地失败），不再悄悄换成哈希向量；只有显式开启才退化为确定性的 1024 维兜底嵌入。
  */
 class OllamaEmbeddingClientTest {
 
@@ -58,7 +60,7 @@ class OllamaEmbeddingClientTest {
     @Test
     void parsesEmbeddingFromOllamaAndReportsProviderOllama() throws Exception {
         String base = startStub(200, "{\"embedding\":[0.1,0.2,0.3]}");
-        OllamaEmbeddingClient client = new OllamaEmbeddingClient(base, "bge-m3", 3000);
+        OllamaEmbeddingClient client = new OllamaEmbeddingClient(base, "bge-m3", 3000, false);
 
         float[] v = client.embed("余弦相似度");
 
@@ -69,9 +71,20 @@ class OllamaEmbeddingClientTest {
     }
 
     @Test
-    void non200ResponseFallsBackToDeterministicLocalEmbedding() throws Exception {
+    void failureThrowsByDefaultInsteadOfSilentlyDegrading() throws Exception {
         String base = startStub(500, "{\"error\":\"model not found\"}");
-        OllamaEmbeddingClient client = new OllamaEmbeddingClient(base, "bge-m3", 3000);
+        OllamaEmbeddingClient client = new OllamaEmbeddingClient(base, "bge-m3", 3000, false);
+
+        assertThatThrownBy(() -> client.embed("同一段文本"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("EMBEDDING_ALLOW_FALLBACK");
+        assertThat(client.lastFallbackReason()).contains("IllegalStateException");
+    }
+
+    @Test
+    void non200ResponseFallsBackToDeterministicLocalEmbeddingWhenAllowed() throws Exception {
+        String base = startStub(500, "{\"error\":\"model not found\"}");
+        OllamaEmbeddingClient client = new OllamaEmbeddingClient(base, "bge-m3", 3000, true);
 
         float[] first = client.embed("同一段文本");
         float[] second = client.embed("同一段文本");
@@ -88,9 +101,9 @@ class OllamaEmbeddingClientTest {
     }
 
     @Test
-    void unreachableEndpointAlsoFallsBackInsteadOfThrowing() throws Exception {
+    void unreachableEndpointAlsoFallsBackWhenAllowed() throws Exception {
         String base = startThenStopStub();
-        OllamaEmbeddingClient client = new OllamaEmbeddingClient(base, "bge-m3", 2000);
+        OllamaEmbeddingClient client = new OllamaEmbeddingClient(base, "bge-m3", 2000, true);
 
         float[] v = client.embed("离线段落");
 
@@ -101,7 +114,7 @@ class OllamaEmbeddingClientTest {
     @Test
     void responseWithoutEmbeddingArrayIsTreatedAsFailure() throws Exception {
         String base = startStub(200, "{\"error\":\"bad\"}");
-        OllamaEmbeddingClient client = new OllamaEmbeddingClient(base, "bge-m3", 3000);
+        OllamaEmbeddingClient client = new OllamaEmbeddingClient(base, "bge-m3", 3000, true);
 
         client.embed("x");
 
