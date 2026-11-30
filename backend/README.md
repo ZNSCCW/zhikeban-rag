@@ -1,55 +1,70 @@
-# 后端骨架（`backend/`）—— Spring Boot 3.5.x
+# 后端（`backend/`）—— Spring Boot 3.5 · Java 21
 
-> 本文件属 `ENG-007` 授权面（`backend/**`，见 `§ENG-007` 的 `G1`：项目说明**落在源码树内**，不新开根文件）。
-> **可空实现**：本单只要求"能编译、能起、目录结构清晰"，**不写业务功能**。
+课程问答平台的**全部业务与 RAG 链路**都在这里：认证、课程与成员、资料入库、混合检索、
+问答生成与引用回填、错题本 / 复习 / 掌握度统计。
 
-## 一句话说清怎么起
+## 怎么起
 
 ```bash
-docker compose up -d --build backend      # 在仓库根执行；或 `docker compose up -d` 起默认全栈
+# 仓库根：默认全栈（MySQL + 后端 + 前端）
+docker compose up -d --build
+
+# 只起后端（依赖 MySQL 已在跑）
+docker compose up -d --build backend
+curl -fsS http://localhost:8080/api/health     # {"status":"UP","db":"UP",...}
 ```
 
-起来后探活：`curl -fsS http://localhost:8080/api/health`
+本地开发（需要本机 MySQL，或在 `application.yml` 里改数据源）：
 
-## 技术栈（依据 `shared/FACTS.md` §七）
+```bash
+cd backend
+mvn test                       # 340 个测试 + JaCoCo 报告
+mvn spring-boot:run            # 需要 MySQL；Flyway 会自动建表
+```
 
-| 项 | 取值 | 落点 |
+## 模块
+
+```
+com.zhikeban.bishe
+├── config/      Security（无状态 Bearer）、Clock、领域纯函数 Bean
+├── controller/  REST 端点（auth / courses / materials / questions / review / statistics / wrong-book / rag）
+├── service/     业务编排：课程权限、资料入库（切片+向量）、问答落库、错题与掌握度
+├── rag/         HybridRetriever（向量+BM25→RRF）、PermissionFilter、PromptAssembler、
+│                RagOrchestrator、CitationResolver、RagSmokeRunner
+├── llm/         LlmClient 抽象、Ollama / OpenAI 实现、三级降级链
+├── vector/      EmbeddingClient、VectorStore 双实现（Oracle / MySQL）与路由
+├── security/    TokenService（带 TTL）、TokenAuthFilter、LoginUser
+└── domain/ mapper/ web/   实体、MyBatis-Plus Mapper、统一异常出口与 DTO
+```
+
+## 配置（`application.yml`）
+
+| 键 | 默认 | 说明 |
 | --- | --- | --- |
-| JDK | **21**（LTS） | `pom.xml` 的 `<java.version>21</java.version>` |
-| Spring Boot | **3.5.x** | `pom.xml` 的 `spring-boot-starter-parent` 版本 |
-| Spring Security | — | `src/main/java/com/zhikeban/bishe/config/SecurityConfig.java`（**真实引用**，非只在 `pom` 挂依赖） |
-| MyBatis-Plus | 3.5.x | `BisheApplication` 的 `@MapperScan` ＋ `domain/entity/User.java` 的 `@TableName`／`@TableId`／`@TableLogic` ＋ `mapper/UserMapper` 的 `BaseMapper` |
-| MySQL | **8.4** | `src/main/resources/application.yml` 的数据源（默认指向 compose 默认栈内的 `mysql` 服务） |
+| `zhikeban.vector-store` | `mysql` | `mysql` = TB-28 全表扫描兜底；`oracle` = TB-27 原生向量 |
+| `zhikeban.auth.token-ttl-minutes` | `720` | 令牌有效期（分钟） |
+| `zhikeban.web.cors.allowed-origins` | `localhost:5173` 等 | CORS 白名单，逗号分隔 |
+| `zhikeban.embedding.model` / `allow-fallback` | `bge-m3` / `false` | 默认不允许哈希兜底（失败要响亮） |
+| `zhikeban.ingest.chunk-size` / `chunk-overlap` | `500` / `64` | 切片参数 |
+| `zhikeban.ingest.max-chars` / `max-chunks` | `200000` / `400` | 单次入库上限 |
+| `zhikeban.llm.ollama.*` | `127.0.0.1:11434`、`qwen2.5:7b,qwen2.5:3b` | 本地生成模型 |
 
-## 目录结构
-
-```
-backend/
-├── pom.xml
-├── README.md                                   ← 本文件
-└── src/main/
-    ├── java/com/zhikeban/bishe/
-    │   ├── BisheApplication.java               ← 启动类（@MapperScan）
-    │   ├── config/SecurityConfig.java          ← Spring Security 骨架链
-    │   ├── controller/HealthController.java    ← 探活端点（冒烟 curl 的落点）
-    │   ├── domain/entity/User.java             ← TB-01 用户实体骨架
-    │   └── mapper/UserMapper.java              ← MyBatis-Plus BaseMapper
-    └── resources/application.yml
-```
-
-## 本地构建（可选，需联网拉依赖）
+## 测试
 
 ```bash
-cd backend && mvn -DskipTests package
-# 本机实测（2026-09-25）：mvn -DskipTests compile → 退 0
+mvn test        # 340 tests（334 执行 + 6 个 Testcontainers 用例按环境跳过）
 ```
 
-> ★ `§ENG-007` 的 `G4`：本单"能编译／能起"的**机器判据落在 `C` 组**
-> （`backend` 服务能被 `docker compose up` 起来 ⇒ 编译通过），
-> **不另加**依赖联网的本地 `mvn package` 断言。
+- 单元测试全部离线（Mockito + JDK 自带 `HttpServer` 桩），不连数据库、不打外网。
+- 真库集成测试在 `src/test/java/.../integration/`，两种模式：
+  - `MySqlContainerIntegrationTest`：Testcontainers 自动起 mysql:8.4（CI）；
+  - `MySqlExternalIntegrationTest`：连现成库，
+    `-Dit.mysql.url=... -Dit.mysql.user=... -Dit.mysql.password=...`。
+- 覆盖 Flyway 建表、`MATCH ... AGAINST` ngram 全文、向量 upsert 与余弦、入库落库、健康检查。
 
-## 边界（不在本单范围内）
+## 边界
 
-- **不写业务功能**：RBAC／JWT 过滤链、`AuthService`、`RagService`、`VectorStore` 实现等都**不属本单**。
-- **不建数据库表**：28 张表见仓库根 `schema.sql`（由 `docker-compose.yml` 的 `mysql` 服务初始化）。
-- **逐列一致性属另一张单**（`§ENG-007` 的 `P2`）。
+- 文档解析白名单：pdf / docx / pptx / txt / md / csv；扫描版 PDF 无文本层，需先 OCR（不做）。
+- 令牌存在进程内，重启失效、多实例不共享；没有 Redis。
+- MySQL 向量检索是应用层余弦 + 全表扫描（上限 5 万行），适合课程级小语料。
+- Oracle 路径是可选增强，默认路径不依赖它。
