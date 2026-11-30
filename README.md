@@ -1,5 +1,6 @@
 # 智课伴 · 校园课程 RAG 问答平台
 
+[![CI](https://github.com/ZNSCCW/zhikeban-rag/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ZNSCCW/zhikeban-rag/actions/workflows/ci.yml)
 [![Java](https://img.shields.io/badge/Java-21-007396?logo=openjdk&logoColor=white)](https://openjdk.org/projects/jdk/21/)
 [![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.5.4-6DB33F?logo=springboot&logoColor=white)](https://spring.io/projects/spring-boot)
 [![MySQL](https://img.shields.io/badge/MySQL-8.4-4479A1?logo=mysql&logoColor=white)](https://www.mysql.com/)
