@@ -5,6 +5,12 @@ spring:
   application:
     name: zhikeban-backend
 
+  # ★ 资料上传：单文件上限与后端抽取上限（DocumentTextExtractor.MAX_BYTES）保持一致
+  servlet:
+    multipart:
+      max-file-size: 20MB
+      max-request-size: 25MB
+
   # ★★ 2026-10-10 补（ENG-012 任务②）：默认激活 `vector-mysql` —— 默认路径 = 一键启动的 MySQL 全栈，
   #   不依赖外部 Oracle。切 Oracle 主实现时同时给 `VECTOR_STORE=oracle` 与
   #   `--spring.profiles.active=vector-oracle`（或 `VECTOR_PROFILE=vector-oracle`）。
@@ -56,18 +62,37 @@ mybatis-plus:
 zhikeban:
   vector-store: ${VECTOR_STORE:mysql}
 
+  # ★ 令牌有效期（分钟）。没有过期的令牌等于"签发即永久"，泄露后无法自然失效。
+  auth:
+    token-ttl-minutes: ${TOKEN_TTL_MINUTES:720}
+
+  # ★ CORS 白名单：只放行这里列出的来源（逗号分隔）。前端用 Authorization 头，不依赖 Cookie。
+  web:
+    cors:
+      allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173}
+
   # ★★ 2026-10-10 补（ENG-012 任务④）：嵌入模型 —— bge-m3 = **1024 维**。
   #   该值必须与 TB-27 的 `VECTOR(1024)`、TB-28 的 `BLOB(4096)` 与 `dim DEFAULT 1024` **三格同值**
   #   （详设 §4.3.8：换模型时三处必须在同一个发布里一起改，否则检索侧会拒绝）。
   embedding:
     model: ${EMBEDDING_MODEL:bge-m3}
     dim: 1024
+    # ★ 默认"响亮地失败"：Ollama 不可用时直接报错，而不是悄悄换成哈希向量（语义检索会失效）
+    allow-fallback: ${EMBEDDING_ALLOW_FALLBACK:false}
 
   # ★★ 2026-10-10 补（ENG-012 任务①④）：RAG 链路参数（系统提示 / 温度 / 生成长度上限）
   rag:
     system-prompt: "你是课程资料助教。只依据下面编号的片段回答，引用必须写成 [编号] 的形式；片段里没有依据时如实说“资料中未找到依据”。"
     temperature: 0.2
     max-tokens: 512
+
+  # ★ 资料入库参数：纯文本 → 切片 → 嵌入 → 向量。
+  #   切片按段落优先装填；单次入库超出 max-chunks 会拒绝（避免一次请求卡死几十秒）。
+  ingest:
+    chunk-size: 500
+    chunk-overlap: 64
+    max-chars: 200000
+    max-chunks: 400
 
   # ★★ 2026-10-10 补（ENG-012 任务③）：生成侧降级链的供方配置
   #   ① 本地优先 = Ollama（models 按序尝试：先 7b、拉不动退 3b）

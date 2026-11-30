@@ -57,6 +57,15 @@ public class Material {
     @TableField("download_count")
     private Integer downloadCount;
 
+    /**
+     * 切片数（**非表列**，{@code @TableField(exist = false)}）。
+     *
+     * <p>★ 只在列表/详情响应里按需填充，供前端展示"这篇资料入库了没有"。
+     * 不落 {@code material} 表——切片数随入库变化，存下来就要维护一致性。
+     */
+    @TableField(exist = false)
+    private Integer chunkCount;
+
     @TableField("created_at")
     private LocalDateTime createdAt;
 
@@ -152,6 +161,14 @@ public class Material {
 
     public void setDownloadCount(Integer downloadCount) {
         this.downloadCount = downloadCount;
+    }
+
+    public Integer getChunkCount() {
+        return chunkCount;
+    }
+
+    public void setChunkCount(Integer chunkCount) {
+        this.chunkCount = chunkCount;
     }
 
     public LocalDateTime getCreatedAt() {

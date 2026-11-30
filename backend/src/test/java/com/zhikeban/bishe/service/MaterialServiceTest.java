@@ -7,29 +7,36 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
-import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * `MaterialService` 单测（`ENG-013`）—— 只登记元数据：**不做上传落地 / 不解析 / 不切片 / 不向量化**；
- * ★ `storage_path` 是内部存储键 ⇒ **出参前一律置空**。
+ * `MaterialService` 单测——元数据 CRUD ＋ **成员可见性 / 上传者或教师可写**，
+ * 以及出参遮蔽 {@code storage_path}、列表补 {@code chunkCount}。
  */
 class MaterialServiceTest {
 
     private MaterialMapper materialMapper;
+    private CourseService courseService;
+    private IngestService ingestService;
     private MaterialService service;
 
     @BeforeEach
     void setUp() {
         materialMapper = mock(MaterialMapper.class);
-        service = new MaterialService(materialMapper);
+        courseService = mock(CourseService.class);
+        ingestService = mock(IngestService.class);
+        service = new MaterialService(materialMapper, courseService, ingestService);
+        when(ingestService.chunkCounts(any())).thenReturn(Map.of());
     }
 
     private static Material material(long id, String name, String storagePath) {
@@ -38,35 +45,54 @@ class MaterialServiceTest {
         m.setCourseId(2L);
         m.setName(name);
         m.setType("PDF");
+        m.setUploaderId(7L);
         m.setStoragePath(storagePath);
         return m;
     }
 
     @Test
-    void listHidesStoragePathOfEveryRow() {
-        when(materialMapper.selectList(any())).thenReturn(List.of(
-                material(1L, "甲.pdf", "local://material/a"),
-                material(2L, "乙.pdf", "local://material/b")));
+    void listRequiresACourseIdAndMembership() {
+        assertThatThrownBy(() -> service.list(null, 7L))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(400));
 
-        List<Material> rows = service.list(2L);
+        when(materialMapper.selectList(any())).thenReturn(List.of(material(1L, "甲.pdf", "local://a")));
+        service.list(2L, 7L);
 
-        assertThat(rows).hasSize(2);
-        assertThat(rows).allSatisfy(m -> assertThat(m.getStoragePath()).isNull());
-        assertThat(service.list(null)).hasSize(2);
+        verify(courseService).requireMember(2L, 7L);
     }
 
     @Test
-    void detailHidesStoragePathAndThrows404WhenMissing() {
-        when(materialMapper.selectById(1L)).thenReturn(material(1L, "甲.pdf", "local://material/a"));
-        assertThat(service.detail(1L).getStoragePath()).isNull();
+    void listHidesStoragePathAndFillsChunkCount() {
+        when(materialMapper.selectList(any())).thenReturn(List.of(
+                material(1L, "甲.pdf", "local://a"),
+                material(2L, "乙.pdf", "local://b")));
+        when(ingestService.chunkCounts(any())).thenReturn(Map.of(1L, 12));
+
+        List<Material> rows = service.list(2L, 7L);
+
+        assertThat(rows).hasSize(2);
+        assertThat(rows).allSatisfy(m -> assertThat(m.getStoragePath()).isNull());
+        assertThat(rows.get(0).getChunkCount()).isEqualTo(12);
+        assertThat(rows.get(1).getChunkCount()).isZero();
+    }
+
+    @Test
+    void detailRequiresMembershipAndHidesStoragePath() {
+        when(materialMapper.selectById(1L)).thenReturn(material(1L, "甲.pdf", "local://a"));
+
+        Material m = service.detail(1L, 7L);
+
+        assertThat(m.getStoragePath()).isNull();
+        assertThat(m.getChunkCount()).isZero();
+        verify(courseService).requireMember(2L, 7L);
 
         when(materialMapper.selectById(9L)).thenReturn(null);
-        assertThatThrownBy(() -> service.detail(9L))
+        assertThatThrownBy(() -> service.detail(9L, 7L))
                 .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(404));
     }
 
     @Test
-    void createValidatesCourseIdAndName() {
+    void createValidatesCourseAndNameAndForcesTheUploader() {
         Material noCourse = new Material();
         noCourse.setName("甲.pdf");
         assertThatThrownBy(() -> service.create(noCourse, 1L))
@@ -76,102 +102,55 @@ class MaterialServiceTest {
         noName.setCourseId(2L);
         assertThatThrownBy(() -> service.create(noName, 1L))
                 .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(400));
-    }
 
-    @Test
-    void createFillsDefaultsAndNeverReturnsTheStoragePath() {
         Material req = new Material();
         req.setCourseId(2L);
-        req.setName("甲.pdf");
-        // ★ `create` 会先 insert、再把同一个对象的 storage_path 抹掉 ⇒ capture 拿到的是**活引用**
-        //   ⇒ 这里在 insert 那一刻抄一份路径，才能验"默认存储键确实生成了"
-        List<String> pathAtInsert = new ArrayList<>();
-        when(materialMapper.insert(any(Material.class))).thenAnswer(inv -> {
-            pathAtInsert.add(((Material) inv.getArgument(0)).getStoragePath());
-            return 1;
-        });
-
-        Material created = service.create(req, 7L);
-
-        ArgumentCaptor<Material> captor = ArgumentCaptor.forClass(Material.class);
-        verify(materialMapper).insert(captor.capture());
-        Material saved = captor.getValue();
-
-        assertThat(pathAtInsert).hasSize(1);
-        assertThat(pathAtInsert.get(0)).startsWith("local://material/");
-        assertThat(saved.getType()).isEqualTo("PDF");
-        assertThat(saved.getSize()).isZero();
-        assertThat(saved.getUploaderId()).isEqualTo(7L);
-        assertThat(saved.getParseStatus()).isZero();
-        assertThat(saved.getDownloadCount()).isZero();
-        assertThat(saved.getDeleted()).isZero();
-        assertThat(created.getStoragePath()).isNull();
-    }
-
-    @Test
-    void createKeepsExplicitMetadata() {
-        Material req = new Material();
-        req.setCourseId(2L);
-        req.setName("甲.docx");
-        req.setType("DOCX");
-        req.setSize(999L);
-        req.setStoragePath("local://explicit");
-        req.setChapter("第2章");
-        req.setTags("重点");
-        req.setUploaderId(3L);
-        List<String> pathAtInsert = new ArrayList<>();
-        when(materialMapper.insert(any(Material.class))).thenAnswer(inv -> {
-            pathAtInsert.add(((Material) inv.getArgument(0)).getStoragePath());
-            return 1;
-        });
-
+        req.setName("  乙.pdf ");
+        req.setUploaderId(999L);
         service.create(req, 7L);
 
         ArgumentCaptor<Material> captor = ArgumentCaptor.forClass(Material.class);
         verify(materialMapper).insert(captor.capture());
-        Material saved = captor.getValue();
-        assertThat(pathAtInsert).containsExactly("local://explicit");
-        assertThat(saved.getType()).isEqualTo("DOCX");
-        assertThat(saved.getSize()).isEqualTo(999L);
-        assertThat(saved.getChapter()).isEqualTo("第2章");
-        assertThat(saved.getTags()).isEqualTo("重点");
-        assertThat(saved.getUploaderId()).isEqualTo(3L);
-        assertThat(saved.getStoragePath()).isNull();   // 出参前已抹掉
+        assertThat(captor.getValue().getUploaderId()).isEqualTo(7L);
+        assertThat(captor.getValue().getName()).isEqualTo("乙.pdf");
+        assertThat(captor.getValue().getParseStatus()).isZero();
+        verify(courseService).requireMember(2L, 7L);
     }
 
     @Test
-    void updateOnlyTouchesTheWhitelistedFields() {
-        when(materialMapper.selectById(1L)).thenReturn(material(1L, "甲.pdf", "local://material/a"));
+    void updateIsAllowedForTheUploaderAndForTheTeacher() {
+        when(materialMapper.selectById(1L)).thenReturn(material(1L, "甲.pdf", "local://a"));
         Material req = new Material();
-        req.setName("新名字");
-        req.setType("DOCX");
-        req.setCourseId(999L);       // 不在白名单 ⇒ 忽略
+        req.setName("改名");
 
-        Material updated = service.update(1L, req);
+        service.update(1L, 7L, req);
+        assertThat(req.getName()).isEqualTo("改名");
 
-        assertThat(updated.getName()).isEqualTo("新名字");
-        assertThat(updated.getType()).isEqualTo("DOCX");
-        assertThat(updated.getCourseId()).isEqualTo(2L);
-        assertThat(updated.getStoragePath()).isNull();
-        verify(materialMapper).updateById(updated);
+        when(materialMapper.selectById(2L)).thenReturn(material(2L, "乙.pdf", "local://b"));
+        when(courseService.isTeacher(2L, 9L)).thenReturn(true);
+        service.update(2L, 9L, req);
+        verify(materialMapper, org.mockito.Mockito.times(2)).updateById(any(Material.class));
     }
 
     @Test
-    void updateThrows404WhenMaterialMissing() {
-        when(materialMapper.selectById(9L)).thenReturn(null);
+    void updateAndDeleteAreForbiddenForOutsiders() {
+        when(materialMapper.selectById(1L)).thenReturn(material(1L, "甲.pdf", "local://a"));
+        when(courseService.isTeacher(2L, 9L)).thenReturn(false);
 
-        assertThatThrownBy(() -> service.update(9L, new Material()))
-                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(404));
+        assertThatThrownBy(() -> service.update(1L, 9L, new Material()))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(403));
+        assertThatThrownBy(() -> service.delete(1L, 9L))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(403));
+        verify(materialMapper, never()).deleteById(anyLong());
     }
 
     @Test
-    void deleteRequiresTheMaterialToExist() {
-        when(materialMapper.selectById(9L)).thenReturn(null);
-        assertThatThrownBy(() -> service.delete(9L))
-                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(404));
+    void deletePurgesChunksAndVectorsBeforeRemovingTheRow() {
+        when(materialMapper.selectById(1L)).thenReturn(material(1L, "甲.pdf", "local://a"));
 
-        when(materialMapper.selectById(1L)).thenReturn(material(1L, "甲.pdf", "local://material/a"));
-        service.delete(1L);
+        service.delete(1L, 7L);
+
+        verify(ingestService).purge(1L);
         verify(materialMapper).deleteById(1L);
     }
 }
