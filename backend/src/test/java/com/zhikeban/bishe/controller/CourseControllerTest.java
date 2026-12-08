@@ -42,12 +42,14 @@ class CourseControllerTest {
     }
 
     @Test
-    void listAndDetailDelegate() {
-        when(courseService.list(5L)).thenReturn(List.of(course(1L)));
-        assertThat(controller.list(5L)).hasSize(1);
+    void listAndDetailDelegateWithViewerId() {
+        when(courseService.list(5L, 7L)).thenReturn(List.of(course(1L)));
+        assertThat(controller.list(5L, principal)).hasSize(1);
+        verify(courseService).list(5L, 7L);
 
-        when(courseService.detail(1L)).thenReturn(course(1L));
-        assertThat(controller.detail(1L).getId()).isEqualTo(1L);
+        when(courseService.detail(1L, 7L)).thenReturn(course(1L));
+        assertThat(controller.detail(1L, principal).getId()).isEqualTo(1L);
+        verify(courseService).detail(1L, 7L);
     }
 
     @Test

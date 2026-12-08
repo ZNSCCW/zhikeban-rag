@@ -55,11 +55,45 @@ class CourseServiceTest {
     }
 
     @Test
-    void listDelegatesToMapper() {
-        when(courseMapper.selectList(any())).thenReturn(List.of(course(1L, 5L)));
+    void listMasksInviteCodeForNonTeachersAndKeepsItForTheTeacher() {
+        Course own = course(1L, 5L);
+        own.setInviteCode("TEACH123");
+        Course other = course(2L, 9L);
+        other.setInviteCode("SECRET99");
+        when(courseMapper.selectList(any())).thenReturn(List.of(own, other));
 
-        assertThat(service.list(5L)).extracting(Course::getId).containsExactly(1L);
-        assertThat(service.list(null)).hasSize(1);
+        List<Course> asTeacher5 = service.list(null, 5L);
+        assertThat(asTeacher5).extracting(Course::getId).containsExactly(1L, 2L);
+        assertThat(asTeacher5.get(0).getInviteCode()).isEqualTo("TEACH123");
+        assertThat(asTeacher5.get(1).getInviteCode()).isNull();
+
+        own.setInviteCode("TEACH123");
+        List<Course> asAnonymous = service.list(5L);
+        assertThat(asAnonymous.get(0).getInviteCode()).isNull();
+    }
+
+    @Test
+    void detailMasksInviteCodeForNonTeachers() {
+        Course c = course(1L, 5L);
+        c.setInviteCode("ABCD2345");
+        when(courseMapper.selectById(1L)).thenReturn(c);
+
+        assertThat(service.detail(1L, 5L).getInviteCode()).isEqualTo("ABCD2345");
+        assertThat(service.detail(1L, 8L).getInviteCode()).isNull();
+    }
+
+    @Test
+    void memberCourseIdsCombinesTaughtAndJoinedCoursesWithoutDuplicates() {
+        Course taught = course(1L, 7L);
+        CourseMember m1 = new CourseMember();
+        m1.setCourseId(1L);
+        CourseMember m2 = new CourseMember();
+        m2.setCourseId(3L);
+        when(courseMapper.selectList(any())).thenReturn(List.of(taught));
+        when(courseMemberMapper.selectList(any())).thenReturn(List.of(m1, m2));
+
+        assertThat(service.memberCourseIds(7L)).containsExactly(1L, 3L);
+        assertThat(service.memberCourseIds(null)).isEmpty();
     }
 
     @Test

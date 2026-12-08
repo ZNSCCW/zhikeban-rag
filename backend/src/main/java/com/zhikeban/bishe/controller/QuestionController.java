@@ -42,10 +42,11 @@ public class QuestionController {
 
     /* ── 发帖 ───────────────────────────────────────────────── */
 
-    /** 帖子列表（可选 {@code ?courseId=}）。 */
+    /** 帖子列表（可选 {@code ?courseId=}；仅返回当前用户所属课程下的帖子）。 */
     @GetMapping
-    public List<Question> list(@RequestParam(value = "courseId", required = false) Long courseId) {
-        return communityService.listQuestions(courseId);
+    public List<Question> list(@RequestParam(value = "courseId", required = false) Long courseId,
+                               @AuthenticationPrincipal LoginUser principal) {
+        return communityService.listQuestions(courseId, requireUserId(principal));
     }
 
     /** 发帖。 */
@@ -54,18 +55,20 @@ public class QuestionController {
         return communityService.createQuestion(req, requireUserId(principal));
     }
 
-    /** 帖子详情（含回复列表）。 */
+    /** 帖子详情（含回复列表；仅课程成员可见）。 */
     @GetMapping("/{id}")
-    public Map<String, Object> detail(@PathVariable("id") Long id) {
-        return communityService.questionDetail(id);
+    public Map<String, Object> detail(@PathVariable("id") Long id,
+                                      @AuthenticationPrincipal LoginUser principal) {
+        return communityService.questionDetail(id, requireUserId(principal));
     }
 
     /* ── 回复 ───────────────────────────────────────────────── */
 
-    /** 某帖子的回复列表。 */
+    /** 某帖子的回复列表（仅课程成员可见）。 */
     @GetMapping("/{id}/answers")
-    public List<Answer> listAnswers(@PathVariable("id") Long id) {
-        return communityService.listAnswers(id);
+    public List<Answer> listAnswers(@PathVariable("id") Long id,
+                                    @AuthenticationPrincipal LoginUser principal) {
+        return communityService.listAnswers(id, requireUserId(principal));
     }
 
     /** 回复（发回答）。 */

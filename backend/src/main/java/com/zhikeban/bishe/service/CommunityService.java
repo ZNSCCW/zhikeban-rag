@@ -28,27 +28,45 @@ public class CommunityService {
 
     private final QuestionMapper questionMapper;
     private final AnswerMapper answerMapper;
+    private final CourseService courseService;
 
-    public CommunityService(QuestionMapper questionMapper, AnswerMapper answerMapper) {
+    public CommunityService(QuestionMapper questionMapper, AnswerMapper answerMapper,
+                            CourseService courseService) {
         this.questionMapper = questionMapper;
         this.answerMapper = answerMapper;
+        this.courseService = courseService;
     }
 
     /* ───────────────────────── 发帖（提问）───────────────────────── */
 
-    /** 提问列表（可按课程过滤；置顶优先、再按新→旧）。 */
-    public List<Question> listQuestions(Long courseId) {
+    /**
+     * 提问列表（仅限课程成员可见；置顶优先、再按新→旧）。
+     * 传 {@code courseId} 时校验该课程成员身份；不传时只返回当前用户已加入/执教课程下的帖子。
+     */
+    public List<Question> listQuestions(Long courseId, Long userId) {
+        if (courseId != null) {
+            courseService.requireMember(courseId, userId);
+            return questionMapper.selectList(Wrappers.<Question>lambdaQuery()
+                    .eq(Question::getCourseId, courseId)
+                    .orderByDesc(Question::getIsTop)
+                    .orderByDesc(Question::getId));
+        }
+        List<Long> allowedCourseIds = courseService.memberCourseIds(userId);
+        if (allowedCourseIds.isEmpty()) {
+            return List.of();
+        }
         return questionMapper.selectList(Wrappers.<Question>lambdaQuery()
-                .eq(courseId != null, Question::getCourseId, courseId)
+                .in(Question::getCourseId, allowedCourseIds)
                 .orderByDesc(Question::getIsTop)
                 .orderByDesc(Question::getId));
     }
 
-    /** 发帖。 */
+    /** 发帖（仅课程成员）。 */
     public Question createQuestion(Question req, Long authorId) {
-        if (req.getCourseId() == null) {
+        if (req == null || req.getCourseId() == null) {
             throw ApiException.badRequest("courseId 不能为空");
         }
+        courseService.requireMember(req.getCourseId(), authorId);
         if (req.getTitle() == null || req.getTitle().trim().length() < 5) {
             throw ApiException.badRequest("标题至少 5 个字");
         }
@@ -71,9 +89,10 @@ public class CommunityService {
         return q;
     }
 
-    /** 帖子详情 + 回复列表（一并返回，前端一次请求即可渲染）。 */
-    public Map<String, Object> questionDetail(Long id) {
+    /** 帖子详情 + 回复列表（仅课程成员可见；一并返回，前端一次请求即可渲染）。 */
+    public Map<String, Object> questionDetail(Long id, Long userId) {
         Question q = requireQuestion(id);
+        courseService.requireMember(q.getCourseId(), userId);
         List<Answer> answers = answerMapper.selectList(Wrappers.<Answer>lambdaQuery()
                 .eq(Answer::getQuestionId, id)
                 .orderByAsc(Answer::getId));
@@ -85,19 +104,21 @@ public class CommunityService {
 
     /* ───────────────────────── 回复（回答）───────────────────────── */
 
-    /** 某帖子的回复列表。 */
-    public List<Answer> listAnswers(Long questionId) {
-        requireQuestion(questionId);
+    /** 某帖子的回复列表（仅课程成员可见）。 */
+    public List<Answer> listAnswers(Long questionId, Long userId) {
+        Question q = requireQuestion(questionId);
+        courseService.requireMember(q.getCourseId(), userId);
         return answerMapper.selectList(Wrappers.<Answer>lambdaQuery()
                 .eq(Answer::getQuestionId, questionId)
                 .orderByAsc(Answer::getId));
     }
 
-    /** 回复（写回答 + 提问的冗余计数 +1）。 */
+    /** 回复（仅课程成员；写回答 + 提问的冗余计数 +1）。 */
     @Transactional
     public Answer createAnswer(Long questionId, Answer req, Long authorId) {
         Question q = requireQuestion(questionId);
-        if (req.getContent() == null || req.getContent().trim().length() < 2) {
+        courseService.requireMember(q.getCourseId(), authorId);
+        if (req == null || req.getContent() == null || req.getContent().trim().length() < 2) {
             throw ApiException.badRequest("回复内容至少 2 个字");
         }
         Answer a = new Answer();
@@ -127,6 +148,7 @@ public class CommunityService {
     @Transactional
     public Map<String, Object> accept(Long questionId, Long answerId, Long operatorId) {
         Question q = requireQuestion(questionId);
+        courseService.requireMember(q.getCourseId(), operatorId);
         if (!q.getAuthorId().equals(operatorId)) {
             throw ApiException.forbidden("只有提问者本人可以采纳回答");
         }

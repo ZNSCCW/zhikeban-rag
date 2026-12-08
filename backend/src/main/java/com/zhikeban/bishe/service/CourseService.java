@@ -12,8 +12,10 @@ import org.springframework.stereotype.Service;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.LocalDateTime;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 /**
  * 课程服务：列表 / 新建 / 详情 / 改 / 删 / **成员判定** / **按邀请码加入**。
@@ -46,20 +48,40 @@ public class CourseService {
         this.clock = clock;
     }
 
-    /** 列表（可按教师过滤；不传则全部）。 */
+    /** 列表（默认脱敏邀请码；对外请优先传当前登录用户调用 {@link #list(Long, Long)}）。 */
     public List<Course> list(Long teacherId) {
-        return courseMapper.selectList(Wrappers.<Course>lambdaQuery()
-                .eq(teacherId != null, Course::getTeacherId, teacherId)
-                .orderByDesc(Course::getId));
+        return list(teacherId, null);
     }
 
-    /** 详情。 */
+    /**
+     * 列表（可按教师过滤；不传则全部）。
+     *
+     * <p>★ 邀请码脱敏：只有该课程的授课教师本人可见 {@code inviteCode}，
+     * 学生或未登录视角一律置空，防止任意用户通过课程列表直接拿到邀请码越权入课。</p>
+     */
+    public List<Course> list(Long teacherId, Long viewerId) {
+        List<Course> rows = courseMapper.selectList(Wrappers.<Course>lambdaQuery()
+                .eq(teacherId != null, Course::getTeacherId, teacherId)
+                .orderByDesc(Course::getId));
+        for (Course c : rows) {
+            maskInviteCodeIfNotTeacher(c, viewerId);
+        }
+        return rows;
+    }
+
+    /** 详情（内部读取，不做邀请码脱敏）。 */
     public Course detail(Long id) {
         Course c = courseMapper.selectById(id);
         if (c == null) {
             throw ApiException.notFound("课程不存在：" + id);
         }
         return c;
+    }
+
+    /** 详情（对外视角：非授课教师隐藏 {@code inviteCode}）。 */
+    public Course detail(Long id, Long viewerId) {
+        Course c = detail(id);
+        return maskInviteCodeIfNotTeacher(c, viewerId);
     }
 
     /**
@@ -130,6 +152,33 @@ public class CourseService {
                 .eq(CourseMember::getCourseId, courseId)
                 .eq(CourseMember::getUserId, userId));
         return n != null && n > 0;
+    }
+
+    /** 返回当前用户有权访问的全部课程 ID（授课教师 + 已加入成员，去重）。 */
+    public List<Long> memberCourseIds(Long userId) {
+        if (userId == null) {
+            return List.of();
+        }
+        Set<Long> ids = new LinkedHashSet<>();
+        List<Course> taught = courseMapper.selectList(Wrappers.<Course>lambdaQuery()
+                .eq(Course::getTeacherId, userId));
+        if (taught != null) {
+            for (Course c : taught) {
+                if (c != null && c.getId() != null) {
+                    ids.add(c.getId());
+                }
+            }
+        }
+        List<CourseMember> joined = courseMemberMapper.selectList(Wrappers.<CourseMember>lambdaQuery()
+                .eq(CourseMember::getUserId, userId));
+        if (joined != null) {
+            for (CourseMember m : joined) {
+                if (m != null && m.getCourseId() != null) {
+                    ids.add(m.getCourseId());
+                }
+            }
+        }
+        return List.copyOf(ids);
     }
 
     /** 是否授课教师（不存在的课程一律假）。 */
@@ -206,6 +255,13 @@ public class CourseService {
         member.setDeleted(0);
         courseMemberMapper.insert(member);
         return new IngestDtos.JoinResult(course.getId(), course.getName(), "STUDENT", true);
+    }
+
+    private Course maskInviteCodeIfNotTeacher(Course c, Long viewerId) {
+        if (c != null && (viewerId == null || !viewerId.equals(c.getTeacherId()))) {
+            c.setInviteCode(null);
+        }
+        return c;
     }
 
     private String newInviteCode() {

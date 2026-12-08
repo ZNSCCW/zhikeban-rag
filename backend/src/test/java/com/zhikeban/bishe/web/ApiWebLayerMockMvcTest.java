@@ -90,7 +90,7 @@ class ApiWebLayerMockMvcTest {
     @Test
     void businessExceptionsKeepTheirOwnHttpStatus() throws Exception {
         CourseService courseService = mock(CourseService.class);
-        when(courseService.detail(9L)).thenThrow(ApiException.notFound("课程不存在：9"));
+        when(courseService.detail(9L, null)).thenThrow(ApiException.notFound("课程不存在：9"));
 
         mvc(new CourseController(courseService))
                 .perform(get("/api/courses/9"))
@@ -102,7 +102,7 @@ class ApiWebLayerMockMvcTest {
     @Test
     void listEndpointSerialisesTheDomainObjects() throws Exception {
         CourseService courseService = mock(CourseService.class);
-        when(courseService.list(null)).thenReturn(List.of(course(1L), course(2L)));
+        when(courseService.list(null, null)).thenReturn(List.of(course(1L), course(2L)));
 
         mvc(new CourseController(courseService))
                 .perform(get("/api/courses"))

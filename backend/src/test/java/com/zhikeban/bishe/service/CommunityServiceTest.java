@@ -15,7 +15,9 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -27,13 +29,15 @@ class CommunityServiceTest {
 
     private QuestionMapper questionMapper;
     private AnswerMapper answerMapper;
+    private CourseService courseService;
     private CommunityService service;
 
     @BeforeEach
     void setUp() {
         questionMapper = mock(QuestionMapper.class);
         answerMapper = mock(AnswerMapper.class);
-        service = new CommunityService(questionMapper, answerMapper);
+        courseService = mock(CourseService.class);
+        service = new CommunityService(questionMapper, answerMapper, courseService);
     }
 
     private static Question question(long id, long authorId, Long acceptedAnswerId) {
@@ -59,11 +63,45 @@ class CommunityServiceTest {
     /* ── 发帖 ─────────────────────────────────────────── */
 
     @Test
-    void listQuestionsDelegatesToMapper() {
+    void listQuestionsChecksMembershipOrScopesToMemberCourses() {
         when(questionMapper.selectList(any())).thenReturn(List.of(question(1L, 5L, null)));
+        when(courseService.memberCourseIds(5L)).thenReturn(List.of(2L));
 
-        assertThat(service.listQuestions(2L)).hasSize(1);
-        assertThat(service.listQuestions(null)).hasSize(1);
+        assertThat(service.listQuestions(2L, 5L)).hasSize(1);
+        verify(courseService).requireMember(2L, 5L);
+
+        assertThat(service.listQuestions(null, 5L)).hasSize(1);
+        verify(courseService).memberCourseIds(5L);
+
+        when(courseService.memberCourseIds(99L)).thenReturn(List.of());
+        assertThat(service.listQuestions(null, 99L)).isEmpty();
+    }
+
+    @Test
+    void nonMembersAreRejectedFromReadingPostingAndReplying() {
+        doThrow(ApiException.forbidden("非课程成员")).when(courseService).requireMember(2L, 99L);
+        when(questionMapper.selectById(1L)).thenReturn(question(1L, 5L, null));
+
+        assertThatThrownBy(() -> service.listQuestions(2L, 99L))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(403));
+        assertThatThrownBy(() -> service.questionDetail(1L, 99L))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(403));
+        assertThatThrownBy(() -> service.listAnswers(1L, 99L))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(403));
+
+        Question req = new Question();
+        req.setCourseId(2L);
+        req.setTitle("越权发帖测试标题");
+        req.setContent("越权发帖测试正文内容超过十个字");
+        assertThatThrownBy(() -> service.createQuestion(req, 99L))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(403));
+        verify(questionMapper, never()).insert(any(Question.class));
+
+        Answer reply = new Answer();
+        reply.setContent("越权回复内容");
+        assertThatThrownBy(() -> service.createAnswer(1L, reply, 99L))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(403));
+        verify(answerMapper, never()).insert(any(Answer.class));
     }
 
     @Test
@@ -115,18 +153,19 @@ class CommunityServiceTest {
         when(questionMapper.selectById(1L)).thenReturn(question(1L, 5L, null));
         when(answerMapper.selectList(any())).thenReturn(List.of(answer(11L, 1L)));
 
-        Map<String, Object> out = service.questionDetail(1L);
+        Map<String, Object> out = service.questionDetail(1L, 5L);
 
         assertThat(out).containsKeys("question", "answers");
         assertThat(out.get("answers")).isInstanceOf(List.class);
         assertThat((List<?>) out.get("answers")).hasSize(1);
+        verify(courseService).requireMember(2L, 5L);
     }
 
     @Test
     void questionDetailThrows404WhenMissing() {
         when(questionMapper.selectById(9L)).thenReturn(null);
 
-        assertThatThrownBy(() -> service.questionDetail(9L))
+        assertThatThrownBy(() -> service.questionDetail(9L, 5L))
                 .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(404));
     }
 
@@ -135,12 +174,13 @@ class CommunityServiceTest {
     @Test
     void listAnswersRequiresTheQuestionToExist() {
         when(questionMapper.selectById(9L)).thenReturn(null);
-        assertThatThrownBy(() -> service.listAnswers(9L))
+        assertThatThrownBy(() -> service.listAnswers(9L, 5L))
                 .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(404));
 
         when(questionMapper.selectById(1L)).thenReturn(question(1L, 5L, null));
         when(answerMapper.selectList(any())).thenReturn(List.of(answer(11L, 1L)));
-        assertThat(service.listAnswers(1L)).hasSize(1);
+        assertThat(service.listAnswers(1L, 5L)).hasSize(1);
+        verify(courseService).requireMember(2L, 5L);
     }
 
     @Test

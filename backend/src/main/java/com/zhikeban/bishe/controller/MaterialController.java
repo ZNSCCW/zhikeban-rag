@@ -114,6 +114,8 @@ public class MaterialController {
                                               @RequestParam(value = "chapter", required = false) String chapter,
                                               @AuthenticationPrincipal LoginUser principal) {
         Long userId = requireUserId(principal);
+        // ★ 先鉴权再读字节与解析 PDF/Office，避免未授权请求触发大文件解码消耗 CPU/内存
+        ingestService.requireWritable(id, userId);
         if (file == null || file.isEmpty()) {
             throw ApiException.badRequest("上传文件为空");
         }

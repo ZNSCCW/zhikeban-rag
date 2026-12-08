@@ -44,10 +44,11 @@ public class CourseController {
         this.courseService = courseService;
     }
 
-    /** 列表。 */
+    /** 列表（非授课教师的课程自动隐藏邀请码）。 */
     @GetMapping
-    public List<Course> list(@RequestParam(value = "teacherId", required = false) Long teacherId) {
-        return courseService.list(teacherId);
+    public List<Course> list(@RequestParam(value = "teacherId", required = false) Long teacherId,
+                             @AuthenticationPrincipal LoginUser principal) {
+        return courseService.list(teacherId, principal == null ? null : principal.getUserId());
     }
 
     /** 新建。 */
@@ -64,10 +65,11 @@ public class CourseController {
         return courseService.join(userId, req == null ? null : req.inviteCode());
     }
 
-    /** 详情。 */
+    /** 详情（非授课教师自动隐藏邀请码）。 */
     @GetMapping("/{id}")
-    public Course detail(@PathVariable("id") Long id) {
-        return courseService.detail(id);
+    public Course detail(@PathVariable("id") Long id,
+                         @AuthenticationPrincipal LoginUser principal) {
+        return courseService.detail(id, principal == null ? null : principal.getUserId());
     }
 
     /** 改基本信息（PUT 与 PATCH 同义）。 */

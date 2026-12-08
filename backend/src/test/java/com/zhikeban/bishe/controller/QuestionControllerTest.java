@@ -46,19 +46,30 @@ class QuestionControllerTest {
     }
 
     @Test
-    void listCreateDetailAndAnswersDelegate() {
-        when(communityService.listQuestions(2L)).thenReturn(List.of(question(1L)));
-        assertThat(controller.list(2L)).hasSize(1);
+    void listCreateDetailAndAnswersDelegateWithAuthenticatedUser() {
+        LoginUser principal = new LoginUser(7L, "user-7");
+        when(communityService.listQuestions(2L, 7L)).thenReturn(List.of(question(1L)));
+        assertThat(controller.list(2L, principal)).hasSize(1);
 
         Question req = question(0L);
         when(communityService.createQuestion(req, 7L)).thenReturn(question(1L));
-        assertThat(controller.create(req, new LoginUser(7L, "user-7")).getId()).isEqualTo(1L);
+        assertThat(controller.create(req, principal).getId()).isEqualTo(1L);
 
-        when(communityService.questionDetail(1L)).thenReturn(Map.of("question", question(1L), "answers", List.of()));
-        assertThat(controller.detail(1L)).containsKey("question");
+        when(communityService.questionDetail(1L, 7L)).thenReturn(Map.of("question", question(1L), "answers", List.of()));
+        assertThat(controller.detail(1L, principal)).containsKey("question");
 
-        when(communityService.listAnswers(1L)).thenReturn(List.of(answer(11L)));
-        assertThat(controller.listAnswers(1L)).hasSize(1);
+        when(communityService.listAnswers(1L, 7L)).thenReturn(List.of(answer(11L)));
+        assertThat(controller.listAnswers(1L, principal)).hasSize(1);
+    }
+
+    @Test
+    void readEndpointsAlsoRequireAuthentication() {
+        assertThatThrownBy(() -> controller.list(2L, null))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(401));
+        assertThatThrownBy(() -> controller.detail(1L, null))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(401));
+        assertThatThrownBy(() -> controller.listAnswers(1L, null))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(401));
     }
 
     @Test

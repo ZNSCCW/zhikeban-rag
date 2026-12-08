@@ -266,6 +266,16 @@ public class IngestService {
         return m;
     }
 
+    /**
+     * 写权限预检（文件上传解析前调用，防止未授权用户借 PDF/Office 解析消耗 CPU 与内存）。
+     *
+     * @param materialId 资料标识
+     * @param userId     操作者（必须是授课教师或资料上传者）
+     */
+    public void requireWritable(Long materialId, Long userId) {
+        requireWritable(load(materialId), userId);
+    }
+
     /** 写权限：课程教师或资料上传者。 */
     private void requireWritable(Material material, Long userId) {
         boolean uploader = userId != null && userId.equals(material.getUploaderId());

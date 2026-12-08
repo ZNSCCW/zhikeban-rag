@@ -19,6 +19,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -96,7 +98,7 @@ class MaterialControllerTest {
     }
 
     @Test
-    void ingestFileExtractsTextThenDelegatesToTheSameIngestPath() {
+    void ingestFileChecksWritePermissionThenExtractsAndIngests() {
         MockMultipartFile file = new MockMultipartFile("file", "讲义.pdf", "application/pdf",
                 "PDF-BYTES".getBytes());
         when(extractor.extract(eq("讲义.pdf"), any(byte[].class))).thenReturn("抽出来的正文");
@@ -105,8 +107,23 @@ class MaterialControllerTest {
 
         assertThat(controller.ingestFile(1L, file, "第2章", principal)).isSameAs(expected);
 
-        verify(extractor).extract(eq("讲义.pdf"), any(byte[].class));
-        verify(ingestService).ingest(1L, 7L, new IngestDtos.IngestRequest("抽出来的正文", "第2章"));
+        var order = inOrder(ingestService, extractor);
+        order.verify(ingestService).requireWritable(1L, 7L);
+        order.verify(extractor).extract(eq("讲义.pdf"), any(byte[].class));
+        order.verify(ingestService).ingest(1L, 7L, new IngestDtos.IngestRequest("抽出来的正文", "第2章"));
+    }
+
+    @Test
+    void ingestFileRejectsUnauthorizedUserBeforeExtractingFile() {
+        MockMultipartFile file = new MockMultipartFile("file", "恶意大文件.pdf", "application/pdf",
+                "PDF-BYTES".getBytes());
+        doThrow(ApiException.forbidden("只有授课教师或资料上传者可以导入资料内容"))
+                .when(ingestService).requireWritable(1L, 7L);
+
+        assertThatThrownBy(() -> controller.ingestFile(1L, file, "第2章", principal))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(403));
+        verify(extractor, never()).extract(anyString(), any(byte[].class));
+        verify(ingestService, never()).ingest(any(), any(), any());
     }
 
     @Test
