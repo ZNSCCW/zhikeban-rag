@@ -182,4 +182,19 @@ class RagOrchestratorTest {
             pool.shutdownNow();
         }
     }
+
+    @Test
+    void forwardsConversationHistoryToPromptAssembler() {
+        List<String> history = List.of("用户：什么是向量？\n助手：带方向的量。");
+        when(promptAssembler.assemble(anyList(), anyList(), anyString())).thenReturn(
+                new PromptPayload("系统提示", "那点积呢？", List.of("资料A：甲"), history, 0.2d, 512));
+        when(llmChain.stream(any())).thenReturn(Flux.just("点积答案"));
+        stubResolve();
+
+        RagResult result = orchestrator.run(new RagRequest(2L, 12L, 7L, "那点积呢？", true, history));
+
+        verify(promptAssembler).assemble(anyList(), org.mockito.ArgumentMatchers.eq(history),
+                org.mockito.ArgumentMatchers.eq("那点积呢？"));
+        assertThat(result.traces().get(3).detail()).contains("最近 1 轮");
+    }
 }

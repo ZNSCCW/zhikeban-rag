@@ -76,6 +76,53 @@ class FallbackLlmChainTest {
     }
 
     @Test
+    void fallsToApiBackupWhenLocalThrowsSynchronously() {
+        when(ollama.healthy()).thenReturn(true);
+        when(ollama.stream(any())).thenThrow(new DegradeException("GENERATE", "Ollama 500"));
+        when(openAi.healthy()).thenReturn(true);
+        when(openAi.stream(any())).thenReturn(Flux.just("API", "补位"));
+
+        assertThat(chain.stream(payload("证据")).collectList().block()).containsExactly("API", "补位");
+        verify(openAi).stream(any());
+    }
+
+    @Test
+    void fallsToApiBackupWhenLocalStreamFailsBeforeEmitting() {
+        when(ollama.healthy()).thenReturn(true);
+        when(ollama.stream(any())).thenReturn(Flux.error(new RuntimeException("连接被重置")));
+        when(openAi.healthy()).thenReturn(true);
+        when(openAi.stream(any())).thenReturn(Flux.just("API", "接管"));
+
+        assertThat(chain.stream(payload("证据")).collectList().block()).containsExactly("API", "接管");
+        verify(openAi).stream(any());
+    }
+
+    @Test
+    void doesNotSpliceApiBackupAfterLocalAlreadyEmittedChunks() {
+        when(ollama.healthy()).thenReturn(true);
+        when(ollama.stream(any())).thenReturn(
+                Flux.concat(Flux.just("半截"), Flux.error(new RuntimeException("中途断流"))));
+        when(openAi.healthy()).thenReturn(true);
+
+        assertThatThrownBy(() -> chain.stream(payload("证据")).collectList().block())
+                .isInstanceOf(DegradeException.class)
+                .hasMessageContaining("本地模型生成中断");
+        verify(openAi, never()).stream(any());
+    }
+
+    @Test
+    void completeClearsPartialOutputBeforeFullTextFallback() {
+        when(ollama.healthy()).thenReturn(true);
+        when(ollama.stream(any())).thenReturn(
+                Flux.concat(Flux.just("半截输出"), Flux.error(new RuntimeException("中途断流"))));
+        when(openAi.healthy()).thenReturn(false);
+
+        String answer = chain.complete(payload("甲片段。"));
+
+        assertThat(answer).doesNotContain("半截输出").contains("[1] 甲片段。");
+    }
+
+    @Test
     void apiStreamFailureIsTranslatedIntoDegradeException() {
         when(ollama.healthy()).thenReturn(false);
         when(openAi.healthy()).thenReturn(true);

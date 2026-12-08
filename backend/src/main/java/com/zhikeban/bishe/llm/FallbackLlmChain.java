@@ -8,6 +8,7 @@ import reactor.core.publisher.Flux;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * 生成侧**降级链**（`ENG-012` 任务③；详设 §4.3.2 ⑤／§7.1）：
@@ -43,25 +44,68 @@ public class FallbackLlmChain implements LlmClient {
 
     /**
      * 主入口：按"本地优先 → API 备选 → 全文检索兜底"的顺序取流。
-     * ★ 本地/API 在**订阅期**出错也一律转成 {@link DegradeException}，由调用方接第三级 —— 不静默吞掉。
+     * ★ 本地模型在同步调用期或**首分片输出前的订阅期**出错时，自动切到 API 备选；
+     * 若已输出部分正文后才中断，则不再拼接 API 输出（防半截拼串），直接转成 {@link DegradeException}；
+     * API 不可用或同样失败时，一律转成 {@link DegradeException} 由调用方接第三级全文兜底。
      */
     @Override
     public Flux<String> stream(PromptPayload payload) {
         if (ollama != null && ollama.healthy()) {
-            return ollama.stream(payload).onErrorResume(err -> {
-                lastDegradeReason = "本地模型生成中断：" + err.getMessage();
-                return Flux.error(new DegradeException("GENERATE", lastDegradeReason, err));
-            });
+            try {
+                AtomicBoolean emitted = new AtomicBoolean(false);
+                return ollama.stream(payload)
+                        .doOnNext(ignored -> emitted.set(true))
+                        .onErrorResume(err -> {
+                            String localReason = "本地模型生成中断：" + err.getMessage();
+                            if (!emitted.get()) {
+                                return fallbackToOpenAiOrError(payload, localReason, err);
+                            }
+                            lastDegradeReason = localReason;
+                            return Flux.error(new DegradeException("GENERATE", localReason, err));
+                        });
+            } catch (RuntimeException err) {
+                String localReason = "本地模型调用失败：" + err.getMessage();
+                log.warn("{}，尝试降级到 API 备选", localReason);
+                return callOpenAiSyncOrThrow(payload, localReason, err);
+            }
         }
         String localReason = "本地模型不可用（ollama.healthy() = false）";
+        return callOpenAiSyncOrThrow(payload, localReason, null);
+    }
+
+    /** 本地不可用或同步调用失败时，尝试切到第二级（API 备选）；若仍不可用则同步抛出 {@link DegradeException}。 */
+    private Flux<String> callOpenAiSyncOrThrow(PromptPayload payload, String localReason, Throwable localCause) {
         if (openAi != null && openAi.healthy()) {
-            return openAi.stream(payload).onErrorResume(err -> {
-                lastDegradeReason = "API 备选生成中断：" + err.getMessage();
-                return Flux.error(new DegradeException("GENERATE", lastDegradeReason, err));
-            });
+            try {
+                return openAi.stream(payload).onErrorResume(err -> {
+                    lastDegradeReason = "API 备选生成中断：" + err.getMessage();
+                    return Flux.error(new DegradeException("GENERATE", lastDegradeReason, err));
+                });
+            } catch (RuntimeException err) {
+                lastDegradeReason = localReason + "；API 备选调用失败：" + err.getMessage();
+                throw new DegradeException("GENERATE", lastDegradeReason + " ⇒ 降级为全文检索兜底", err);
+            }
         }
         lastDegradeReason = localReason + "；API 备选不可用";
-        throw new DegradeException("GENERATE", lastDegradeReason + " ⇒ 降级为全文检索兜底");
+        throw new DegradeException("GENERATE", lastDegradeReason + " ⇒ 降级为全文检索兜底", localCause);
+    }
+
+    /** 本地流在输出首分片前中断时，在订阅期切到第二级（API 备选）；不可用或同样失败则发 {@link DegradeException}。 */
+    private Flux<String> fallbackToOpenAiOrError(PromptPayload payload, String localReason, Throwable localCause) {
+        if (openAi != null && openAi.healthy()) {
+            log.warn("{}，改走 API 备选", localReason);
+            try {
+                return openAi.stream(payload).onErrorResume(apiErr -> {
+                    lastDegradeReason = localReason + "；API 备选生成中断：" + apiErr.getMessage();
+                    return Flux.error(new DegradeException("GENERATE", lastDegradeReason, apiErr));
+                });
+            } catch (RuntimeException apiErr) {
+                lastDegradeReason = localReason + "；API 备选调用失败：" + apiErr.getMessage();
+                return Flux.error(new DegradeException("GENERATE", lastDegradeReason, apiErr));
+            }
+        }
+        lastDegradeReason = localReason;
+        return Flux.error(new DegradeException("GENERATE", localReason, localCause));
     }
 
     /**
@@ -110,6 +154,7 @@ public class FallbackLlmChain implements LlmClient {
                 sb.append(piece);
             }
         } catch (DegradeException e) {
+            sb.setLength(0);
             for (String piece : fullTextFallback(payload).toIterable()) {
                 sb.append(piece);
             }

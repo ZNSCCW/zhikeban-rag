@@ -1,5 +1,7 @@
 package com.zhikeban.bishe.llm;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
@@ -11,6 +13,7 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -139,5 +142,38 @@ class OpenAiLlmClientTest {
         assertThatThrownBy(() -> client.stream(payload()).collectList().block())
                 .isInstanceOf(DegradeException.class)
                 .hasMessageContaining("解析 API 备选流失败");
+    }
+
+    @Test
+    void doesNotDuplicateSystemPromptInUserMessageAndForwardsSamplingParams() throws Exception {
+        AtomicReference<String> capturedBody = new AtomicReference<>();
+        HttpServer server = start(ex -> {
+            if (ex.getRequestURI().getPath().endsWith("/v1/chat/completions")) {
+                try {
+                    capturedBody.set(new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+                } catch (IOException e) {
+                    throw new java.io.UncheckedIOException(e);
+                }
+                return new String[]{"200", SSE};
+            }
+            return new String[]{"200", "{\"data\":[]}"};
+        });
+        OpenAiLlmClient client = new OpenAiLlmClient(base(server), "k", "gpt-4o-mini", 3000);
+        PromptPayload p = new PromptPayload("唯一系统提示", "追问？", List.of("证据一"), List.of("用户：上问\n助手：上答"), 0.35d, 384);
+
+        assertThat(client.stream(p).collectList().block()).containsExactly("甲", "乙");
+
+        JsonNode root = new ObjectMapper().readTree(capturedBody.get());
+        assertThat(root.path("temperature").asDouble()).isEqualTo(0.35d);
+        assertThat(root.path("max_tokens").asInt()).isEqualTo(384);
+        assertThat(root.path("messages").get(0).path("role").asText()).isEqualTo("system");
+        assertThat(root.path("messages").get(0).path("content").asText()).isEqualTo("唯一系统提示");
+        assertThat(root.path("messages").get(1).path("role").asText()).isEqualTo("user");
+        String userContent = root.path("messages").get(1).path("content").asText();
+        assertThat(userContent)
+                .doesNotContain("唯一系统提示")
+                .contains("[1] 证据一")
+                .contains("用户：上问\n助手：上答")
+                .endsWith("问题：追问？");
     }
 }

@@ -87,7 +87,7 @@ public class RagOrchestrator {
                 "保留 " + allowed.size() + " / " + candidates.size() + " 片（越权项一律丢弃，宁空不漏）", t0);
 
         t0 = System.currentTimeMillis();
-        PromptPayload payload = promptAssembler.assemble(allowed, List.of(), request.question());
+        PromptPayload payload = promptAssembler.assemble(allowed, request.history(), request.question());
         record(traces, "④ 提示词组装", RagStage.PROMPT, true,
                 "编号片段 " + payload.evidences().size() + " 片 ＋ 系统提示 ＋ 最近 " + payload.history().size() + " 轮", t0);
 

@@ -89,6 +89,7 @@ public class OllamaLlmClient implements LlmClient {
                     .build();
             HttpResponse<InputStream> resp = http.send(req, HttpResponse.BodyHandlers.ofInputStream());
             if (resp.statusCode() != 200) {
+                closeQuietly(resp.body());
                 throw new DegradeException("GENERATE", "Ollama /api/generate 返回 " + resp.statusCode());
             }
             return Flux.fromStream(() -> ndjson(resp.body()).stream())
@@ -160,18 +161,39 @@ public class OllamaLlmClient implements LlmClient {
         if (payload.systemPrompt() != null && !payload.systemPrompt().isBlank()) {
             sb.append(payload.systemPrompt()).append("\n\n");
         }
+        sb.append(renderUserPrompt(payload));
+        return sb.toString();
+    }
+
+    /** 只渲染用户侧上下文（编号片段 ＋ 最近对话 ＋ 当前问题），供带独立 system 角色的聊天接口复用，避免重复发送系统提示。 */
+    static String renderUserPrompt(PromptPayload payload) {
+        if (payload == null) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
         if (payload.evidences() != null && !payload.evidences().isEmpty()) {
             for (int i = 0; i < payload.evidences().size(); i++) {
                 sb.append('[').append(i + 1).append("] ").append(payload.evidences().get(i)).append('\n');
             }
             sb.append('\n');
         }
-        if (payload.history() != null) {
+        if (payload.history() != null && !payload.history().isEmpty()) {
             for (String turn : payload.history()) {
                 sb.append(turn).append('\n');
             }
         }
         sb.append("问题：").append(payload.question() == null ? "" : payload.question());
         return sb.toString();
+    }
+
+    private static void closeQuietly(InputStream in) {
+        if (in == null) {
+            return;
+        }
+        try {
+            in.close();
+        } catch (Exception ignored) {
+            // 仅释放非 200 响应的底层流
+        }
     }
 }

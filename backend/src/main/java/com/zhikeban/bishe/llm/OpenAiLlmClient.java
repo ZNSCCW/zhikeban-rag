@@ -63,13 +63,7 @@ public class OpenAiLlmClient implements LlmClient {
             throw new DegradeException("GENERATE", "API 备选不可用（未配置 api-key 或端点探活失败）");
         }
         try {
-            String body = mapper.writeValueAsString(Map.of(
-                    "model", model,
-                    "stream", true,
-                    "messages", List.of(
-                            Map.of("role", "system", "content", payload == null || payload.systemPrompt() == null
-                                    ? "" : payload.systemPrompt()),
-                            Map.of("role", "user", "content", OllamaLlmClient.render(payload)))));
+            String body = buildRequestBody(payload);
             HttpRequest req = HttpRequest.newBuilder(URI.create(baseUrl + "/v1/chat/completions"))
                     .timeout(Duration.ofMillis(timeoutMs))
                     .header("Content-Type", "application/json")
@@ -78,6 +72,7 @@ public class OpenAiLlmClient implements LlmClient {
                     .build();
             HttpResponse<InputStream> resp = http.send(req, HttpResponse.BodyHandlers.ofInputStream());
             if (resp.statusCode() != 200) {
+                closeQuietly(resp.body());
                 throw new DegradeException("GENERATE", "API 备选返回 " + resp.statusCode());
             }
             return Flux.fromStream(() -> sse(resp.body()).stream()).filter(s -> !s.isEmpty());
@@ -86,6 +81,21 @@ public class OpenAiLlmClient implements LlmClient {
         } catch (Exception e) {
             throw new DegradeException("GENERATE", "调用 API 备选失败：" + e.getMessage(), e);
         }
+    }
+
+    /** 构造 OpenAI 兼容聊天请求体：system 与 user 职责分离，不重复拼接 systemPrompt，并透传 temperature / max_tokens。 */
+    String buildRequestBody(PromptPayload payload) throws Exception {
+        String systemContent = payload == null || payload.systemPrompt() == null ? "" : payload.systemPrompt();
+        double temperature = payload == null ? 0.2 : payload.temperature();
+        int maxTokens = payload == null ? 256 : Math.max(payload.maxTokens(), 16);
+        return mapper.writeValueAsString(Map.of(
+                "model", model,
+                "stream", true,
+                "temperature", temperature,
+                "max_tokens", maxTokens,
+                "messages", List.of(
+                        Map.of("role", "system", "content", systemContent),
+                        Map.of("role", "user", "content", OllamaLlmClient.renderUserPrompt(payload)))));
     }
 
     @Override
@@ -143,5 +153,16 @@ public class OpenAiLlmClient implements LlmClient {
             throw new DegradeException("GENERATE", "解析 API 备选流失败：" + e.getMessage(), e);
         }
         return out;
+    }
+
+    private static void closeQuietly(InputStream in) {
+        if (in == null) {
+            return;
+        }
+        try {
+            in.close();
+        } catch (Exception ignored) {
+            // 仅释放非 200 响应的底层流
+        }
     }
 }

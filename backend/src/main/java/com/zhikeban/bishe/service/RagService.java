@@ -20,6 +20,7 @@ import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -42,6 +43,12 @@ public class RagService {
 
     /** 会话标题取首问前若干字。 */
     private static final int TITLE_CHARS = 40;
+
+    /** 多轮上下文保留轮数（与 {@code PromptAssembler} 详设口径一致：最近 5 轮）。 */
+    private static final int HISTORY_TURNS = 5;
+
+    /** 单条历史消息截断上限，防止超长回答撑爆模型上下文。 */
+    private static final int HISTORY_MSG_MAX_CHARS = 500;
 
     private final RagOrchestrator orchestrator;
     private final CourseService courseService;
@@ -74,9 +81,11 @@ public class RagService {
         }
         String question = req.question().strip();
         courseService.requireMember(req.courseId(), userId);
+        boolean isContinuation = req.chatId() != null;
         AiChat chat = resolveChat(userId, req.courseId(), req.chatId(), question);
+        List<String> history = isContinuation ? loadRecentHistory(chat.getId()) : List.of();
 
-        RagResult result = orchestrator.run(new RagRequest(req.courseId(), chat.getId(), userId, question, true));
+        RagResult result = orchestrator.run(new RagRequest(req.courseId(), chat.getId(), userId, question, true, history));
 
         LocalDateTime now = LocalDateTime.now();
         saveMessage(chat.getId(), "user", question, null, now);
@@ -156,6 +165,58 @@ public class RagService {
                     + "，请求 courseId=" + courseId);
         }
         return chat;
+    }
+
+    /**
+     * 读取同一会话最近 {@value #HISTORY_TURNS} 轮历史对话（按时间正序组装为“用户/助手”问答对）。
+     * 续聊时传给 {@link RagOrchestrator}，避免多轮对话上下文丢失。
+     */
+    private List<String> loadRecentHistory(Long chatId) {
+        List<AiMessage> recentDesc = messageMapper.selectList(Wrappers.<AiMessage>lambdaQuery()
+                .eq(AiMessage::getChatId, chatId)
+                .orderByDesc(AiMessage::getId)
+                .last("LIMIT " + (HISTORY_TURNS * 2)));
+        if (recentDesc == null || recentDesc.isEmpty()) {
+            return List.of();
+        }
+        List<AiMessage> ordered = new ArrayList<>(recentDesc);
+        Collections.reverse(ordered);
+
+        List<String> turns = new ArrayList<>();
+        String pendingUser = null;
+        for (AiMessage m : ordered) {
+            if (m == null || m.getContent() == null || m.getContent().isBlank()) {
+                continue;
+            }
+            String content = truncateHistory(m.getContent().strip());
+            if ("user".equalsIgnoreCase(m.getRole())) {
+                if (pendingUser != null) {
+                    turns.add("用户：" + pendingUser);
+                }
+                pendingUser = content;
+            } else if ("assistant".equalsIgnoreCase(m.getRole())) {
+                if (pendingUser != null) {
+                    turns.add("用户：" + pendingUser + "\n助手：" + content);
+                    pendingUser = null;
+                } else {
+                    turns.add("助手：" + content);
+                }
+            }
+        }
+        if (pendingUser != null) {
+            turns.add("用户：" + pendingUser);
+        }
+        if (turns.size() > HISTORY_TURNS) {
+            return List.copyOf(turns.subList(turns.size() - HISTORY_TURNS, turns.size()));
+        }
+        return List.copyOf(turns);
+    }
+
+    private static String truncateHistory(String text) {
+        if (text.length() <= HISTORY_MSG_MAX_CHARS) {
+            return text;
+        }
+        return text.substring(0, HISTORY_MSG_MAX_CHARS) + "…";
     }
 
     private AiMessage saveMessage(Long chatId, String role, String content,

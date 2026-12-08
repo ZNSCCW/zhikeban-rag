@@ -8,6 +8,7 @@ import com.zhikeban.bishe.mapper.AiMessageMapper;
 import com.zhikeban.bishe.rag.Citation;
 import com.zhikeban.bishe.rag.RagAnswer;
 import com.zhikeban.bishe.rag.RagOrchestrator;
+import com.zhikeban.bishe.rag.RagRequest;
 import com.zhikeban.bishe.rag.RagResult;
 import com.zhikeban.bishe.rag.RagTrace;
 import com.zhikeban.bishe.web.ApiException;
@@ -234,5 +235,34 @@ class RagServiceTest {
         assertThat(resp.degraded()).isTrue();
         assertThat(resp.degradeReason()).isEqualTo("本地模型不可用");
         verify(messageMapper, org.mockito.Mockito.times(2)).insert(any(AiMessage.class));
+        verify(messageMapper, never()).selectList(any());
+    }
+
+    @Test
+    void continuationLoadsRecentHistoryInChronologicalOrder() {
+        when(chatMapper.selectById(12L)).thenReturn(chat(12L, 7L, 2L));
+        AiMessage u1 = msg(1L, "user", "第一问");
+        AiMessage a1 = msg(2L, "assistant", "第一答");
+        AiMessage u2 = msg(3L, "user", "第二问");
+        AiMessage a2 = msg(4L, "assistant", "第二答");
+        // 按 id DESC 查询返回，loadRecentHistory 应反转为时间正序并配对成轮次
+        when(messageMapper.selectList(any())).thenReturn(List.of(a2, u2, a1, u1));
+
+        service.ask(7L, ask(2L, "第三问", 12L));
+
+        ArgumentCaptor<RagRequest> captor = ArgumentCaptor.forClass(RagRequest.class);
+        verify(orchestrator).run(captor.capture());
+        assertThat(captor.getValue().history()).containsExactly(
+                "用户：第一问\n助手：第一答",
+                "用户：第二问\n助手：第二答");
+    }
+
+    private static AiMessage msg(Long id, String role, String content) {
+        AiMessage m = new AiMessage();
+        m.setId(id);
+        m.setChatId(12L);
+        m.setRole(role);
+        m.setContent(content);
+        return m;
     }
 }
